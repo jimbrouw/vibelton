@@ -14,16 +14,18 @@
 - Jim reported the track activators as expected (`1-MIDI` on, `Step1 Dup` off, `Step1 Dup Copy` on), so duplication counts as proven. This is his observation. The bridge cannot read mute.
 - CE-06 fixed in `45b88a1`. Each command logs one final event after deferred work ends. Failing tests came first, in `0a98c13`. Backed up to `~/.vibelton/bridge-backups/20261222T161213Z/Vibelton` and installed two files. All four sources match the repo.
 - CE-08 fixed in `81c1fa6`. Composition Lab refuses a Set that is not a named working copy. Failing test in `b577c52`.
+- CE-07 fixed in `61b6015`. Chat drafts changes and only Apply queues them, with the same working-copy, session and revision checks as Production. Built by a Sonnet 5.6 delegate and reviewed here. All 542 Python and 20 JavaScript tests pass in the working tree, and 511 Python tests in a clean export of the commit.
+- During that work the delegate's scratch script briefly overwrote the real `~/.vibelton/state.json` with fake data. Live rewrote it within moments. Nothing was queued, and the event log has no entries from it.
 - Deleted the seven test files that held the clipboard text.
 
 ## In progress
 
-- CE-07, chat queues changes without review. Delegated to Sonnet 5.6 in this checkout. It may touch `vibelton/chat_review.py`, `vibelton/server.py`, `web/app.js`, `web/genre-cards.html`, `web/` styles and `tests/test_chat_review.py`. Review its diff before committing, and leave the older Taste edits in `server.py` uncommitted.
+- Real-Live check of CE-06, CE-07 and CE-08. The driver stages `outcomes`, `chat` and `unsaved` are ready and wait for Live to restart.
 
 ## Blocked or awaiting a decision
 
 - **Jim:** quit Live and choose Don't Save. At 16:13 UTC the disposable Set was still open in session `96f6952d` with 11 tracks. Until Live restarts, the old script stays loaded and the clipboard text stays in `~/.vibelton/state.json`.
-- Then reopen the disposable Set and run the `outcomes` stage of `scripts/live_step1_probe.py` with a new output folder and the new session ID.
+- Then check the clipboard text has left `state.json`, reopen the disposable Set, and run `outcomes` then `chat` from `scripts/live_step1_probe.py` with `--out output/step1/live2` and the new session ID. Run `unsaved` with `--set ""` if Live opens an untitled Set first.
 - Report to Jim after CE-06, CE-07 and CE-08. Read-only MCP follows.
 - Before MCP writes: separate approval, and native single undo proven in real Live.
 - Found while fixing CE-08, not yet approved: sample import, audio to MIDI and transient slicing also trust the confirmation flag without checking the Set's name.

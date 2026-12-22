@@ -34,8 +34,8 @@ Commands went through the bridge queue and the Production and Composition servic
 | Check | Observed in Live 12.3.2 | Result |
 | --- | --- | --- |
 | Unsupported insertion | `set_tempo 133` then `add_device`. Error with the command ID, no completion, tempo still 120, no device added. | Pass |
-| Failed duplication | Mute then duplicate `1-MIDI` with `1-MIDI Copy` already present. Error with the command ID, no completion, exported state identical. | Pass, **mute not observed** |
-| Successful duplication | Copy directly after its source, only the inherited clip replaced, source clip unchanged. | Pass, **mute not observed** |
+| Failed duplication | Mute then duplicate `1-MIDI` with `1-MIDI Copy` already present. Error with the command ID, no completion, exported state identical. | Pass. Mute confirmed by eye |
+| Successful duplication | Copy directly after its source, only the inherited clip replaced, source clip unchanged. | Pass. Mute confirmed by eye |
 | Occupied clip | Chat-style write refused with the command ID, state identical. | Pass |
 | Parameter write and rollback | Operator Volume 0.39999979734420776 to 0.25. Dry run listed one value. Rollback restored the original exactly. | Pass |
 | Write Live will not hold | Algorithm held 5 when asked for 5. Asked for 5.4, readback disagreed, the job was `Failed` and the final value was 0, the original. The value in between is not recorded. | Pass, **restore inferred** |
@@ -51,17 +51,19 @@ The first arrangement attempt stopped with `Live project state changed` and wrot
 
 ### CE-06 · A failed job can still log completion
 
-Open, reproduced on fakes only. Several Production handlers (Session scenes, drum split, Session-to-Arrangement, Arrangement copies, locator probe and templates) report failure through a callback and return normally. The execution file then says `Failed` or `Partial failure`, and the command still logs `command_complete`. One handler was reproduced. The rest come from reading the code, as do the stock and VST instrument loaders, which log a load failure and then complete. The parameter and Composition paths raise and are not affected.
+> Fixed in `45b88a1` and installed. The real-Live check is pending. See [CE-06](step-1-counterexamples.md#ce-06--a-failed-job-can-still-log-completion). The text below describes the bridge that ran these checks.
 
-No code branches on that event, but the app's activity list shows it, so a failed job can appear there as “Executed 1 action(s)”. Read results from the execution file, as `job_status` does. Fix this before any MCP tool relies on events. The fix changes the Remote Script, so it needs another install and Live check.
+Reproduced on fakes only. Several Production handlers (Session scenes, drum split, Session-to-Arrangement, Arrangement copies, locator probe and templates) report failure through a callback and return normally. The execution file then says `Failed` or `Partial failure`, and the command still logs `command_complete`. One handler was reproduced. The rest come from reading the code, as do the stock and VST instrument loaders, which log a load failure and then complete. The parameter and Composition paths raise and are not affected.
+
+No code branches on that event, but the app's activity list shows it, so a failed job can appear there as “Executed 1 action(s)”. Read results from the execution file, as `job_status` does.
 
 ## Still open
 
-- **Mute.** The bridge does not export it. In Live, `1-MIDI` should be on, `Step1 Dup` off and `Step1 Dup Copy` on. Until someone looks, the mute half of CE-01 rests on fake-host tests.
+- **Mute.** Closed by observation. The bridge does not export mute, so Jim looked: `1-MIDI` on, `Step1 Dup` off, `Step1 Dup Copy` on, as expected. No tool can read this back.
 - **Duplicate throwing or doing nothing inside Live.** Only the name collision was exercised. The other paths rest on fakes.
 - **Restoring after a rejected write.** Live may have moved the value and been restored, or ignored the request. The evidence cannot tell these apart. Changed-then-restored and refused restores rest on fakes.
 - **Fractional values on wide ranges.** Readback allows a difference of 0.000001 and Live appears to store 32-bit values, so a request like 77.7 on a 0–100 control would probably be rejected and restored. Not tested.
 - **Metre markers and visible placement.** Both need Live's UI. Markers were not inserted, so Composition stays at `Applied`, not `Verified`.
-- **Audio, listening and native single undo.** Not tested.
+- **Audio, listening and native single undo.** Not tested. Single undo must be proven in real Live before any MCP write tool exists.
 
 The Set was not saved. Its file still has SHA-256 `18b41b4fb8f4`. Close it without saving after the mute check, because the open session still holds the clipboard text as a track name.

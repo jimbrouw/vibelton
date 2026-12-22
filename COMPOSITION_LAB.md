@@ -4,7 +4,7 @@ Composition Lab is the fourth mode in the local Vibelton app (normally http://12
 
 ## Getting started
 
-1. Save your current Live Set, then **Save Live Set As** to create a working copy.
+1. Save your current Live Set, then **Save Live Set As** to create a working copy with `vibelton-working-copy` in its name. Preview and Build refuse any other Set.
 2. Start the local Vibelton server. Install the current remote script with `python3 install_remote_script.py`, then restart Live and open the working copy. The app requires the `composition_v1` capability and a fresh heartbeat before applying.
 3. Open Composition Lab. Expand **Your instruments**, refresh Live tracks, and assign the musical roles to existing MIDI tracks. Several parts can share a track. For drums, set the MIDI note mapping to match your instrument's one-shot notes; a plugin's phrase-trigger keys may behave differently.
 4. Edit sections, accent groups and expression. **Save draft** generates missing or changed unlocked parts and creates an immutable local revision. It does not change Live.

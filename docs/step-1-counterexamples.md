@@ -28,7 +28,40 @@ These results use in-memory Live objects and isolated queues. The [Live run](ste
 
 ## CE-06 · A failed job can still log completion
 
-**Open** — Found on 22 December after the four fixes. A Production handler that reports failure through its callback returns normally, so the command logs `command_complete` while the execution file says `Failed`. Reproduced with a failing Session-to-Arrangement handler. See [scope and consequences](step-1-live.md#ce-06--a-failed-job-can-still-log-completion). No regression test is committed yet, because it would fail.
+**Fixed in code, real-Live check pending.** A Production handler that reported failure through its callback returned normally, so the command logged `command_complete` while the execution file said `Failed`. The cause was wider than first recorded:
+
+- 11 callback-style job kinds could fail and still complete.
+- Instrument loading, MIDI routing, playhead moves, playback and an empty Arrangement copy logged a problem and then completed.
+- Work spread over several Live ticks logged completion before it finished.
+
+Each command now logs one final event, `command_complete` or `error`, after its last deferred step reports. A pending mute runs only if everything succeeded.
+
+- Test: [`tests/test_command_outcome.py`](../tests/test_command_outcome.py) in `0a98c13`. Before the fix, 11 tests gave 41 failures, with three controls passing. After it, all 11 pass.
+- Fix: `45b88a1`, in `Vibelton.py` and `composition_bridge.py`.
+
+## CE-07 · Chat queued changes without review
+
+**Fixed in code, real-Live check pending.** `/api/chat` sent the planner's actions straight to the command queue. It asked for no review or confirmation and did not check which Set was open.
+
+A chat message now returns a draft. Apply queues that stored draft once, and only if all of these hold:
+
+- The user confirmed a working copy, and the open Set's name shows it is one.
+- Live is on the same session and revision as when the draft was made.
+- Every action is on the chat list. One unsupported or unreadable action blocks the whole draft.
+
+If the queue write fails, the draft becomes uncertain and cannot be resent. Drafts are lost when the server restarts.
+
+- Tests: [`tests/test_chat_review.py`](../tests/test_chat_review.py) and [`tests/chat_review_card.test.cjs`](../tests/chat_review_card.test.cjs). Against the previous server, 21 of the 27 Python tests fail. All 27 pass now, as do the five card tests.
+- Fix: `61b6015`.
+- Limits: chat changes still have no recorded rollback. The card's logic was tested on a fake page, and nobody has checked it in a browser yet.
+
+## CE-08 · Composition Lab trusted a checkbox
+
+**Fixed in code, real-Live check pending.** Composition Lab's apply needed the working-copy confirmation but never checked the open Set. A ticked box allowed writes to an original or unsaved Set. It now uses the same name check as arrangement, before it creates a job.
+
+- Test: `test_apply_refuses_any_set_that_is_not_a_saved_working_copy` in [`tests/test_composition.py`](../tests/test_composition.py), commit `b577c52`. It gave nine failures before the fix and passes now.
+- Fix: `81c1fa6`.
+- Not covered: sample import, audio to MIDI and transient slicing in `vibelton/samples.py` have the same weakness and are unchanged.
 
 ## Reproduction and totals
 
