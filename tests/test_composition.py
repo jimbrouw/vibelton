@@ -143,6 +143,7 @@ class ServiceTests(unittest.TestCase):
             p=patch(target,value);p.start();self.addCleanup(p.stop)
         self.state={'connected':True,'updated_at':time.time(),'capabilities':['composition_v1'], 'session_id':'live',
                     'arrangement_readable':True,'arrangement_end':32,'scene_count':2,
+                    'set_path':'/sets/Song vibelton-working-copy.als',
                     'tracks':[{'id':'track','name':'My synth','type':'midi','has_audio_output':True,'devices':[{'name':'User preset'}]}]}
         p=patch.object(service.queue,'current_state',side_effect=lambda:self.state);p.start();self.addCleanup(p.stop)
         p=patch.object(service.queue,'enqueue',return_value={'id':'command'});self.enqueue=p.start();self.addCleanup(p.stop)
@@ -177,6 +178,19 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'changed'):service.apply({'revision':1,'working_copy_confirmed':True})
         self.enqueue.assert_not_called()
 
+    def test_apply_refuses_any_set_that_is_not_a_saved_working_copy(self):
+        for name, set_path in (('original', '/sets/My Song.als'), ('unsaved', ''), ('missing', None),
+                               ('folder only', '/sets/vibelton-working-copy/My Song.als')):
+            for section_id in (None, 'section-01'):
+                with self.subTest(set=name, section=section_id):
+                    self.state['set_path'] = set_path
+                    with self.assertRaisesRegex(ValueError, 'working copy'):
+                        service.apply({'revision':1,'working_copy_confirmed':True,'section_id':section_id})
+        self.enqueue.assert_not_called()
+        self.assertEqual([], list((self.root/'compositions'/'jobs').glob('*.json')))
+        self.state['set_path'] = '/sets/Song vibelton-working-copy.als'
+        self.assertEqual('Queued', service.apply({'revision':1,'working_copy_confirmed':True})['status'])
+
     def test_durable_status_and_marker_attestation(self):
         job=service.apply({'revision':1,'working_copy_confirmed':True})
         with self.assertRaisesRegex(ValueError,'readback'):service.verify_markers({'job_id':job['id']})
@@ -195,7 +209,7 @@ class ServiceTests(unittest.TestCase):
     def test_reserved_prototype_range_sets_exact_midi_start(self):
         from vibelton import samples
         region_id=str(uuid.uuid4())
-        self.state['set_path']='/sets/Prototype.als'
+        self.state['set_path']='/sets/Prototype vibelton-working-copy.als'
         region={'id':region_id,'session_id':'live','set_path':self.state['set_path'],'start_beat':48,'length_beats':3600}
         with patch.object(samples,'REGIONS',self.root/'regions'):
             service.write(samples.REGIONS/(region_id+'.json'),region)
@@ -205,7 +219,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_reserved_prototype_range_rejects_wrong_set_or_occupied_range(self):
         from vibelton import samples
-        region_id=str(uuid.uuid4());self.state['set_path']='/sets/Prototype.als'
+        region_id=str(uuid.uuid4());self.state['set_path']='/sets/Prototype vibelton-working-copy.als'
         region={'id':region_id,'session_id':'live','set_path':'/sets/Wrong.als','start_beat':48,'length_beats':3600}
         with patch.object(samples,'REGIONS',self.root/'regions'):
             service.write(samples.REGIONS/(region_id+'.json'),region)
