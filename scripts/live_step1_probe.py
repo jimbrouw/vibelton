@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-Live probes for the Step 1 safety fixes and CE-06, run through the bridge queue only.
+"""Real-Live probes for the Step 1 safety fixes and CE-06 to CE-08, run through the bridge queue only.
 
 Writes to one named disposable Set and refuses anything else. Each stage logs its expected result before
 sending, stops at the first mismatch and never resends. Plans, jobs and revisions go under --out, so the
@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from vibelton import composition, composition_service, production, queue, working_copy  # noqa: E402
+from vibelton import chat_review, composition, composition_service, production, queue, working_copy  # noqa: E402
 
 ARGS = None
 KNOWN = {"1-MIDI", "3-Audio", "4-Audio"}
@@ -420,7 +420,64 @@ def outcomes():
     one_event([{"type": "stop_playback"}], "playback stops", "command_complete")
 
 
-STAGES = {f.__name__: f for f in (insertion, collision, duplicate, occupied, device, parameters, snapped, role_tracks, arrangement, lab, outcomes)}
+def nothing_queued(text, call, contains):
+    """The call must refuse, and the command queue must not grow."""
+    size = queue.COMMANDS_FILE.stat().st_size
+    try:
+        call()
+        message = ""
+    except ValueError as exc:
+        message = str(exc)
+    expect(text, contains in message and queue.COMMANDS_FILE.stat().st_size == size, message=message)
+
+
+def confirm(draft):
+    return lambda: chat_review.apply({"draft_id": draft["id"], "working_copy_confirmed": True})
+
+
+def chat():
+    """CE-07 in real Live, through the review module. The server and the planner are not run."""
+    before = steady(live())
+    size = queue.COMMANDS_FILE.stat().st_size
+    actions = [{"type": "set_tempo", "bpm": 121}, {"type": "create_midi_track", "name": "CE07 Chat"}]
+    draft = chat_review.draft(actions, "Queued 2 actions.")
+    log("draft", summaries=draft["summaries"], reply=draft["reply"], can_apply=draft["can_apply"], reason=draft["reason"])
+    time.sleep(3)
+    expect("a draft queues nothing and changes nothing", draft["can_apply"] and queue.COMMANDS_FILE.stat().st_size == size
+           and shape(live()) == shape(before))
+    offset = queue.EVENTS_FILE.stat().st_size
+    log("expected", expected="after Apply: tempo 121 and one appended track, one completion")
+    sent = confirm(draft)()
+    state, _rows, done = settle(offset, sent["command_id"])
+    state = steady(state)
+    expect("Live shows exactly the reviewed changes", [e["type"] for e in done] == ["command_complete"] and state["tempo"] == 121.0
+           and [t["name"] for t in tracks(state)] == [t["name"] for t in tracks(before)] + ["CE07 Chat"], tempo=state["tempo"])
+    nothing_queued("the same draft cannot be sent twice", confirm(draft), "already been submitted")
+    stale = chat_review.draft([{"type": "set_tempo", "bpm": 140}], "x")
+    state = accepted([{"type": "set_tempo", "bpm": 122}], "the Set changes after the proposal was made")
+    nothing_queued("a stale draft is refused", confirm(stale), "state changed")
+    blocked = chat_review.draft([{"type": "set_tempo", "bpm": 140}, {"type": "add_device", "device": "Reverb"}], "x")
+    nothing_queued("an unsupported action blocks the whole draft", confirm(blocked), "add_device")
+    expect("no refused draft reached Live", live(after=time.time())["tempo"] == 122.0)
+
+
+def unsaved():
+    """CE-07 and CE-08 on an untitled Set (--set ""). Sends nothing to Live."""
+    state = queue.current_state()
+    expect("Live is connected with an unsaved Set", state.get("connected") and time.time() - state["updated_at"] < 5
+           and not state.get("set_path") and state["session_id"] == ARGS.session)
+    draft = chat_review.draft([{"type": "set_tempo", "bpm": 140}], "x")
+    nothing_queued("chat apply is refused", confirm(draft), "unsaved")
+    target = next(t for t in tracks(state) if t["name"].endswith("MIDI"))
+    doc = composition.default_document()
+    doc["assignments"]["motif"] = {"id": target["id"], "name": target["name"], "session_id": state["session_id"]}
+    doc["sections"] = [dict(doc["sections"][0], active_parts=["motif"])]
+    saved = composition_service.save({"base_revision": composition_service.get_revision()["revision"], "composition": doc})
+    nothing_queued("Composition Lab apply is refused", lambda: composition_service.apply(
+        {"revision": saved["revision"], "working_copy_confirmed": True}), "unsaved")
+
+
+STAGES = {f.__name__: f for f in (insertion, collision, duplicate, occupied, device, parameters, snapped, role_tracks, arrangement, lab, outcomes, chat, unsaved)}
 
 
 def main():
