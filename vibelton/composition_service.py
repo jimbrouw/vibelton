@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 from . import composition as score
 from . import queue
+from . import working_copy
 
 ROOT = Path.home() / '.vibelton' / 'compositions'
 LOCK = threading.RLock()
@@ -154,6 +155,8 @@ def apply(payload):
         doc = result['composition']
         compiled = score.compile_score(doc, payload.get('section_id'))
         state = live_ready()
+        # The checkbox is the user's word. The Set's own name is checked too, as Production does.
+        working_copy.require(state.get('set_path'))
         key = '%s:%s' % (result['revision'], payload.get('section_id') or 'full')
         for p in (ROOT / 'jobs').glob('*.json'):
             previous = read(p)
