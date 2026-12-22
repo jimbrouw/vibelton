@@ -116,6 +116,17 @@ class ProductionServiceTests(unittest.TestCase):
         self.assertEqual('set_track_mixer', self.enqueued[1]['actions'][0]['actions'][0]['type'])
         self.assertEqual(0.0, self.enqueued[1]['actions'][0]['actions'][0]['values']['pan'])
 
+    def test_parameter_write_with_no_original_value_cannot_queue(self) -> None:
+        self.state['production']['tracks'][0]['devices'] = [{'name': 'Filter', 'parameters': []}]
+        with self.assertRaisesRegex(ValueError, 'parameter'):
+            plan = production.create_plan({
+                'intent': 'Check hidden parameter', 'snapshot_name': 'Before',
+                'actions': [dict(type='set_device_parameter', target_track_id='bass-id',
+                                 device_index=0, parameter_index=0, value=.82)],
+            })
+            production.execute({'plan_id': plan['id'], 'working_copy_confirmed': True})
+        self.assertFalse(self.enqueued)
+
     def test_partial_parameter_rollback_restores_only_the_changed_target(self) -> None:
         from tests.test_production_bridge import FaultyWriteParameter, Song, module, NS
 
