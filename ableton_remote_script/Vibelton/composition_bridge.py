@@ -1398,7 +1398,8 @@ class CompositionBridge:
         result['after'].append(record(groups, observed))
         del result['attempt']
 
-    def _production_apply(self, action):
+    def _production_apply(self, action, settled=None):
+        """Run one job. ``settled(error)`` is called once its final result is on disk, possibly on a later tick."""
         job_id = str(uuid.UUID(action['job_id']))
         directory = os.path.join(os.path.expanduser('~'), '.vibelton', 'production-executions')
         os.makedirs(directory, exist_ok=True)
@@ -1412,6 +1413,8 @@ class CompositionBridge:
             with open(path + '.tmp', 'w') as handle:
                 json.dump(result, handle)
             os.replace(path + '.tmp', path)
+            if settled is not None and 'finished_at' in result:
+                settled(None if result['status'] == 'Applied' else result.get('error') or result['status'])
 
         persist()
         mutated = False

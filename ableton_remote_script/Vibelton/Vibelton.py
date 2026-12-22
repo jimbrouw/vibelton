@@ -14,7 +14,7 @@ QUEUE_DIR = os.path.join(os.path.expanduser("~"), ".vibelton")
 COMMANDS_FILE = os.path.join(QUEUE_DIR, "commands.jsonl")
 EVENTS_FILE = os.path.join(QUEUE_DIR, "events.jsonl")
 STATE_FILE = os.path.join(QUEUE_DIR, "state.json")
-BRIDGE_VERSION = "2026-12-22-chat-safety-1"
+BRIDGE_VERSION = "2026-12-22-command-outcome-1"
 SUPPORTED_ACTIONS = frozenset((
     "composition_apply", "audio_import", "production_apply", "phase3b_arrangement_spike",
     "set_tempo", "set_song_position", "start_playback", "stop_playback",
@@ -23,6 +23,50 @@ SUPPORTED_ACTIONS = frozenset((
     "load_stock_instruments", "load_user_vst_instruments", "route_midi",
     "rename_tracks_from_devices", "set_track_volume", "set_track_pan", "set_send",
 ))
+
+
+class _CommandOutcome(object):
+    """Logs exactly one terminal event per command, once every action and deferred job has reported."""
+
+    def __init__(self, log, command_id, on_success):
+        self._log, self._data, self._on_success = log, {"command_id": command_id}, on_success
+        self._open, self._closed, self.problems = 1, False, []
+
+    def job(self):
+        """Hold the command open for work that may finish on a later tick; call the result once."""
+        self._open += 1
+        reported = []
+
+        def settled(error=None):
+            if not reported:
+                reported.append(True)
+                self._settle(error)
+        return settled
+
+    def handled(self):
+        self._settle(None)
+
+    def fail(self, exc):
+        if not self._closed:
+            self._closed = True
+            self._log("error", "Command failed: %s" % exc, self._data)
+
+    def _settle(self, error):
+        if error:
+            self.problems.append(str(error))
+        self._open -= 1
+        if self._open or self._closed:
+            return
+        if self.problems:
+            self.fail("; ".join(self.problems))
+            return
+        try:
+            message = self._on_success()
+        except Exception as exc:
+            self.fail(exc)
+            return
+        self._closed = True
+        self._log("command_complete", message, self._data)
 
 
 class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
@@ -89,9 +133,18 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
         self.schedule_message(10, self._poll)
 
     def _handle_command(self, line):
-        command = {}
+        command, actions, deferred_mutes = {}, [], []
+
+        def succeed():
+            # Keep tracks audible until everything else, including deferred work, has succeeded.
+            for track in deferred_mutes:
+                track.mute = True
+            return "Executed %s action(s)" % len(actions)
+
+        outcome = _CommandOutcome(self._log, None, succeed)
         try:
             command = json.loads(line)
+            outcome = _CommandOutcome(self._log, command.get("id"), succeed)
             actions = command.get("actions", [])
             for action in actions:
                 action_type = action.get("type")
@@ -99,32 +152,28 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
                     raise RuntimeError("Unsupported action type: %s" % action_type)
 
             duplicates = {}
-            deferred_mutes = []
             for action in actions:
-                self._execute(action, duplicates, deferred_mutes)
-            # Keep tracks audible until all other actions succeed.
-            for track in deferred_mutes:
-                track.mute = True
-            self._log("command_complete", "Executed %s action(s)" % len(actions), {"command_id": command.get("id")})
+                self._execute(action, duplicates, deferred_mutes, outcome)
+            outcome.handled()
         except Exception as exc:
-            self._log("error", "Command failed: %s" % exc, {"command_id": command.get("id")})
+            outcome.fail(exc)
 
-    def _execute(self, action, duplicates, deferred_mutes):
+    def _execute(self, action, duplicates, deferred_mutes, outcome):
         action_type = action.get("type")
         if action_type == "composition_apply":
             self._composition_apply(action)
         elif action_type == "audio_import":
             self._audio_import(action)
         elif action_type == "production_apply":
-            self._production_apply(action)
+            self._production_apply(action, outcome.job())
         elif action_type == "phase3b_arrangement_spike":
             self._phase3b_arrangement_spike(action)
         elif action_type == "set_tempo":
             self.song().tempo = float(action.get("bpm", self.song().tempo))
         elif action_type == "set_song_position":
-            self._set_song_position(action.get("beat", 0))
+            outcome.problems.extend(self._set_song_position(action.get("beat", 0)))
         elif action_type == "start_playback":
-            self._start_playback(action)
+            self._start_playback(action, outcome.job())
         elif action_type == "stop_playback":
             self.song().stop_playing()
         elif action_type == "create_midi_track":
@@ -145,16 +194,15 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
             track = self._find_track(action.get("track_name"), unique=True)
             deferred_mutes.append(track)
         elif action_type == "copy_session_to_arrangement":
-            self._copy_session_to_arrangement(action)
+            outcome.problems.extend(self._copy_session_to_arrangement(action))
         elif action_type == "load_stock_instruments":
-            self._load_stock_instruments(action)
+            outcome.problems.extend(self._load_stock_instruments(action))
         elif action_type == "load_user_vst_instruments":
-            self._load_user_vst_instruments(action)
+            outcome.problems.extend(self._load_user_vst_instruments(action))
         elif action_type == "route_midi":
             source_track = self._find_track(action.get("source_track"))
             target_track = self._find_track(action.get("target_track"))
-            if source_track and target_track:
-                self._route_midi(source_track, target_track, attempts_left=8)
+            self._route_midi(source_track, target_track, 8, outcome.job())
         elif action_type == "rename_tracks_from_devices":
             self._rename_tracks_from_devices()
         elif action_type == "set_track_volume":
@@ -220,22 +268,26 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
         try:
             self.song().current_song_time = position
         except Exception as exc:
-            self._log("error", "Could not set song position: %s" % exc)
+            return ["Could not set song position: %s" % exc]
+        return []
 
-    def _start_playback(self, action):
+    def _start_playback(self, action, settled):
         position = action.get("beat", action.get("start_beat", self._pending_play_position))
         if position is None:
             self.song().start_playing()
+            settled()
             return
         self._pending_play_position = max(0.0, float(position))
         self._pending_play_attempts = 2
-        self._play_from_pending_position()
-        self.schedule_message(3, self._play_from_pending_position)
+        self._play_from_pending_position(settled)
+        self.schedule_message(3, lambda: self._play_from_pending_position(settled))
 
-    def _play_from_pending_position(self):
+    def _play_from_pending_position(self, settled):
+        """Try twice, because Live can drop the first seek. Only the last attempt decides the outcome."""
         if self._pending_play_position is None:
+            settled()
             return
-        position = self._pending_play_position
+        position, error = self._pending_play_position, None
         try:
             self.song().stop_playing()
         except Exception:
@@ -249,13 +301,14 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
             self.song().start_playing()
             self._log("transport_start", "Started Arrangement playback at beat %.2f" % position)
         except Exception as exc:
-            self._log("error", "Could not start playback at beat %.2f: %s" % (position, exc))
+            error = "Could not start playback at beat %.2f: %s" % (position, exc)
 
         self._pending_play_attempts -= 1
         if self._pending_play_attempts > 0:
-            self.schedule_message(8, self._play_from_pending_position)
+            self.schedule_message(8, lambda: self._play_from_pending_position(settled))
         else:
             self._pending_play_position = None
+            settled(error)
 
     def _load_stock_instruments(self, action):
         loaded = []
@@ -278,6 +331,7 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
             self._log("instruments_loaded", "Loaded instruments: %s" % "; ".join(loaded))
         if failed:
             self._log("instrument_load_failed", "Instrument load issues: %s" % "; ".join(failed))
+        return failed
 
     def _load_user_vst_instruments(self, action):
         """Load user-specified VST plugins (e.g. Serum 2) onto named tracks.
@@ -350,6 +404,7 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
             self._log("vst_loaded", "Loaded VST instruments: %s" % "; ".join(loaded))
         if failed:
             self._log("vst_load_failed", "VST load issues (falling back to stock): %s" % "; ".join(failed))
+        return failed
 
     def _find_vst_browser_item(self, queries):
         """Search specifically in the Plug-ins browser node for a VST by name."""
@@ -457,22 +512,24 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
                 return found
         return None
 
-    def _route_midi_by_name(self, source_name, target_name, attempts_left):
+    def _route_midi_by_name(self, source_name, target_name, attempts_left, settled):
         source_track = self._find_track(source_name, required=False)
         target_track = self._find_track(target_name, required=False)
         if source_track and target_track:
-            self._route_midi(source_track, target_track, attempts_left=attempts_left)
+            self._route_midi(source_track, target_track, attempts_left, settled)
+        else:
+            settled("MIDI route %s -> %s failed: a track is no longer there" % (source_name, target_name))
 
-    def _schedule_route_retry(self, source_track, target_track, attempts_left, reason):
+    def _schedule_route_retry(self, source_track, target_track, attempts_left, reason, settled):
         if attempts_left <= 0:
-            self._log("error", "MIDI route retry exhausted for %s -> %s: %s" % (source_track.name, target_track.name, reason))
+            settled("MIDI route retry exhausted for %s -> %s: %s" % (source_track.name, target_track.name, reason))
             return
         source_name = source_track.name
         target_name = target_track.name
         self._log("debug", "MIDI route not ready for %s -> %s (%s). Retrying..." % (source_name, target_name, reason))
         self.schedule_message(
             8,
-            lambda: self._route_midi_by_name(source_name, target_name, attempts_left - 1),
+            lambda: self._route_midi_by_name(source_name, target_name, attempts_left - 1, settled),
         )
 
     def _track_device_names(self, track):
@@ -486,7 +543,7 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
             pass
         return names
 
-    def _route_midi(self, source_track, target_track, attempts_left=0):
+    def _route_midi(self, source_track, target_track, attempts_left, settled):
         try:
             if hasattr(source_track, "available_output_routing_types"):
                 target_name = target_track.name.lower().strip()
@@ -501,7 +558,7 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
                     pass
 
                 if not any(str(option).strip() for option in routing_options):
-                    self._schedule_route_retry(source_track, target_track, attempts_left, "routing types unavailable")
+                    self._schedule_route_retry(source_track, target_track, attempts_left, "routing types unavailable", settled)
                     return
 
                 for routing in source_track.available_output_routing_types:
@@ -549,7 +606,7 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
                         except Exception:
                             pass
                         if not any(str(option).strip() for option in channel_options):
-                            self._schedule_route_retry(source_track, target_track, attempts_left, "routing channels unavailable")
+                            self._schedule_route_retry(source_track, target_track, attempts_left, "routing channels unavailable", settled)
                             return
                         for channel in source_track.available_output_routing_channels:
                             disp = getattr(channel, "display_name", "").lower().strip()
@@ -570,16 +627,17 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
 
                         best_channel = exact_device_channel or first_device_channel
                         if best_channel is None and fallback_channel and attempts_left > 0:
-                            self._schedule_route_retry(source_track, target_track, attempts_left, "device routing channel unavailable")
+                            self._schedule_route_retry(source_track, target_track, attempts_left, "device routing channel unavailable", settled)
                             return
                         best_channel = best_channel or fallback_channel
                         if best_channel:
                             source_track.output_routing_channel = best_channel
                             self._log("debug", "Selected routing channel: %s" % getattr(best_channel, "display_name", "unknown"))
+                    settled()
                     return
                 else:
                     self._log("error", "Could not find routing type matching target track name: %s" % target_track.name)
-                    self._schedule_route_retry(source_track, target_track, attempts_left, "target routing type unavailable")
+                    self._schedule_route_retry(source_track, target_track, attempts_left, "target routing type unavailable", settled)
                     return
             
             if hasattr(source_track, "current_output_routing"):
@@ -588,16 +646,18 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
                 try:
                     source_track.current_output_routing = target_track
                     self._log("debug", "Routed %s MIDI output to %s via current_output_routing (object)" % (source_track.name, target_track.name))
+                    settled()
                     return
                 except Exception:
                     source_track.current_output_routing = target_track.name
                     self._log("debug", "Routed %s MIDI output to %s via current_output_routing (string)" % (source_track.name, target_track.name))
+                    settled()
                     return
                 
-            self._log("error", "No routing properties supported on this Live build for track %s" % source_track.name)
+            settled("No routing properties supported on this Live build for track %s" % source_track.name)
         except Exception as exc:
             self._log("error", "Failed to route MIDI from %s to %s: %s" % (source_track.name, target_track.name, exc))
-            self._schedule_route_retry(source_track, target_track, attempts_left, str(exc))
+            self._schedule_route_retry(source_track, target_track, attempts_left, str(exc), settled)
 
     def _create_midi_track(self, name):
         track = self._find_track(name, required=False, unique=True)
@@ -748,6 +808,7 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
         except Exception:
             pass
         self._log("arrangement_copy", "Copied %s clip(s) to Arrangement View" % copied)
+        return [] if copied else ["No Session clips matched, so nothing was copied to the Arrangement"]
 
     def _write_notes(self, clip, notes):
         normalized = []
