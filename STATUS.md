@@ -11,18 +11,22 @@
 
 - Resumed Live verification in the disposable copy only. Unsupported insertion, duplicate collision, occupied clip, parameter rollback, arrangement rollback and Composition Lab passed on bridge readback. See the [results and limits](docs/step-1-live.md#results-after-resuming). All 503 tests pass.
 
+- Jim reported the track activators as expected (`1-MIDI` on, `Step1 Dup` off, `Step1 Dup Copy` on), so duplication counts as proven. This is his observation. The bridge cannot read mute.
+- CE-06 fixed in `45b88a1`. Each command logs one final event after deferred work ends. Failing tests came first, in `0a98c13`. Backed up to `~/.vibelton/bridge-backups/20261222T161213Z/Vibelton` and installed two files. All four sources match the repo.
+- CE-08 fixed in `81c1fa6`. Composition Lab refuses a Set that is not a named working copy. Failing test in `b577c52`.
+- Deleted the seven test files that held the clipboard text.
+
 ## In progress
 
-- Nothing is running. The open Live session holds unsaved test tracks.
+- CE-07, chat queues changes without review. Delegated to Sonnet 5.6 in this checkout. It may touch `vibelton/chat_review.py`, `vibelton/server.py`, `web/app.js`, `web/genre-cards.html`, `web/` styles and `tests/test_chat_review.py`. Review its diff before committing, and leave the older Taste edits in `server.py` uncommitted.
 
 ## Blocked or awaiting a decision
 
-- **Jim, in Live:** confirm the track activators. `1-MIDI` on, `Step1 Dup` off, `Step1 Dup Copy` on. The bridge does not export mute. Then close the Set without saving.
-- **Jim, decision:** CE-06. A failed arrangement job can still log `command_complete`, and the app's activity list shows it. Fixing it needs another Remote Script install and Live check. It must be fixed before MCP relies on events.
-- Before MCP writes: chat still queues without review, and Composition apply does not check the Set's filename.
-- Next after Step 1 review: read-only MCP. MCP writes need separate approval and real-Live proof of native single undo.
-- The 17:00 UTC scheduled retry stays paused. It is no longer needed.
-- Keep the script backup at `~/.vibelton/bridge-backups/20261222T154734Z/Vibelton` until Jim says delete.
+- **Jim:** quit Live and choose Don't Save. At 16:13 UTC the disposable Set was still open in session `96f6952d` with 11 tracks. Until Live restarts, the old script stays loaded and the clipboard text stays in `~/.vibelton/state.json`.
+- Then reopen the disposable Set and run the `outcomes` stage of `scripts/live_step1_probe.py` with a new output folder and the new session ID.
+- Report to Jim after CE-06, CE-07 and CE-08. Read-only MCP follows.
+- Before MCP writes: separate approval, and native single undo proven in real Live.
+- Found while fixing CE-08, not yet approved: sample import, audio to MIDI and transient slicing also trust the confirmation flag without checking the Set's name.
 
 ## Handover notes
 

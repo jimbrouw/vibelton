@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-Live probes for the Step 1 safety fixes, run through the bridge queue only.
+"""Real-Live probes for the Step 1 safety fixes and CE-06, run through the bridge queue only.
 
 Writes to one named disposable Set and refuses anything else. Each stage logs its expected result before
 sending, stops at the first mismatch and never resends. Plans, jobs and revisions go under --out, so the
@@ -369,7 +369,58 @@ def lab():
     log("not_run", markers=job["markers"], reason="Metre markers are inserted and checked in Live's UI")
 
 
-STAGES = {f.__name__: f for f in (insertion, collision, duplicate, occupied, device, parameters, snapped, role_tracks, arrangement, lab)}
+def one_event(actions, expected, kind, contains=""):
+    """CE-06: exactly one terminal event, even after Live has had time for deferred work."""
+    offset = queue.EVENTS_FILE.stat().st_size
+    state, _kinds, message = send(actions, expected)
+    time.sleep(3)
+    command = next(e["data"]["command_id"] for e in events_after(offset) if e["type"] in ("command_complete", "error") and e["data"].get("command_id"))
+    kinds = [e["type"] for e in events_after(offset) if e["type"] in ("command_complete", "error") and e["data"].get("command_id") == command]
+    expect("exactly one terminal event: %s" % kind, kinds == [kind] and contains in message, kinds=kinds, message=message)
+    return steady(live())
+
+
+def outcomes():
+    """CE-06 in real Live. Run in a fresh session of the saved, blank disposable Set."""
+    state = live()
+    expect("updated bridge on the blank Set", state["bridge_version"] == "2026-12-22-command-outcome-1" and len(tracks(state)) == 4
+           and [t["name"] for t in tracks(state)] == ["1-MIDI", "2-MIDI", "3-Audio", "4-Audio"], version=state["bridge_version"])
+    one_event([clip("1-MIDI", "Source", [60, 63, 67])], "a plain command still completes once", "command_complete")
+
+    def place(beat):
+        return production.create_session_to_arrangement_plan({"intent": "CE-06", "sources": [
+            {"track_id": track(live(), "1-MIDI")["id"], "source_scene_index": 0, "destination_beat": beat}]})
+
+    job, state = run_job(execute(place(0)), "one clip at beat 0")
+    placed = shape(state)
+    offset = queue.EVENTS_FILE.stat().st_size
+    # The same beat again: the plan is accepted, then the bridge finds the destination occupied.
+    job, state = run_job(execute(place(0)), "occupied destination: job Failed, one error event, nothing placed", status="Failed")
+    time.sleep(3)
+    seen = [e["type"] for e in events_after(offset) if e["data"].get("command_id") == job["command_id"]]
+    expect("the failed job logged an error and no completion", seen == ["error"], events=seen)
+    expect("nothing was placed", shape(state) == placed)
+
+    offset = queue.EVENTS_FILE.stat().st_size
+    probe = production.create_plan({"intent": "CE-06 deferred job", "snapshot_name": "Before cue probe", "actions": [{"type": "probe_arrangement_locators"}]})
+    job, state = run_job(execute(probe), "a cue is created, read back and deleted over several ticks, then one completion")
+    time.sleep(3)
+    ended = [e for e in events_after(offset) if e["data"].get("command_id") == job["command_id"]]
+    expect("completion came once, after the deferred job finished", [e["type"] for e in ended] == ["command_complete"]
+           and ended[0]["created_at"] >= job["execution"]["finished_at"], finished_at=job["execution"]["finished_at"], event_at=ended[0]["created_at"],
+           ran_for=round(job["execution"]["finished_at"] - job["execution"]["started_at"], 3), path=job["execution"]["locator_probe"].get("path"))
+    expect("no cue left behind", state["production"]["locators"] == [])
+
+    before = shape(live())
+    one_event([{"type": "load_stock_instruments", "tracks": {"2-MIDI": ["zzqx no such instrument"]}}], "missing instrument is an error", "error", "no matching browser item")
+    one_event([{"type": "route_midi", "source_track": "2-MIDI", "target_track": "3-Audio"}], "Live offers no such route, so retries run out and one error follows", "error", "retry exhausted")
+    one_event([{"type": "copy_session_to_arrangement", "sections": [{"scene_index": 7, "start_beat": 64}]}], "an empty scene copies nothing, so it is an error", "error", "nothing was copied")
+    expect("none of the three failures changed the Set", shape(live()) == before)
+    one_event([{"type": "start_playback", "beat": 0}], "playback reports once, after its last attempt", "command_complete")
+    one_event([{"type": "stop_playback"}], "playback stops", "command_complete")
+
+
+STAGES = {f.__name__: f for f in (insertion, collision, duplicate, occupied, device, parameters, snapped, role_tracks, arrangement, lab, outcomes)}
 
 
 def main():
