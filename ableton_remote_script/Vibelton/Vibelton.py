@@ -14,7 +14,15 @@ QUEUE_DIR = os.path.join(os.path.expanduser("~"), ".vibelton")
 COMMANDS_FILE = os.path.join(QUEUE_DIR, "commands.jsonl")
 EVENTS_FILE = os.path.join(QUEUE_DIR, "events.jsonl")
 STATE_FILE = os.path.join(QUEUE_DIR, "state.json")
-BRIDGE_VERSION = "2026-10-18-markers-3"
+BRIDGE_VERSION = "2026-12-22-chat-safety-1"
+SUPPORTED_ACTIONS = frozenset((
+    "composition_apply", "audio_import", "production_apply", "phase3b_arrangement_spike",
+    "set_tempo", "set_song_position", "start_playback", "stop_playback",
+    "create_midi_track", "create_audio_track", "create_scene", "set_scene_name",
+    "create_midi_clip", "duplicate_track", "mute_track", "copy_session_to_arrangement",
+    "load_stock_instruments", "load_user_vst_instruments", "route_midi",
+    "rename_tracks_from_devices", "set_track_volume", "set_track_pan", "set_send",
+))
 
 
 class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
@@ -86,12 +94,22 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
             command = json.loads(line)
             actions = command.get("actions", [])
             for action in actions:
-                self._execute(action)
+                action_type = action.get("type")
+                if action_type not in SUPPORTED_ACTIONS:
+                    raise RuntimeError("Unsupported action type: %s" % action_type)
+
+            duplicates = {}
+            deferred_mutes = []
+            for action in actions:
+                self._execute(action, duplicates, deferred_mutes)
+            # Keep tracks audible until all other actions succeed.
+            for track in deferred_mutes:
+                track.mute = True
             self._log("command_complete", "Executed %s action(s)" % len(actions), {"command_id": command.get("id")})
         except Exception as exc:
             self._log("error", "Command failed: %s" % exc, {"command_id": command.get("id")})
 
-    def _execute(self, action):
+    def _execute(self, action, duplicates, deferred_mutes):
         action_type = action.get("type")
         if action_type == "composition_apply":
             self._composition_apply(action)
@@ -118,13 +136,14 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
         elif action_type == "set_scene_name":
             self._set_scene_name(action)
         elif action_type == "create_midi_clip":
-            self._create_midi_clip(action)
+            track_name = action.get("track_name") or "AI MIDI"
+            self._create_midi_clip(action, duplicates.get(str(track_name).lower()))
         elif action_type == "duplicate_track":
-            self._duplicate_track(action.get("track_name"))
+            duplicate, inherited_clips = self._duplicate_track(action.get("track_name"))
+            duplicates[duplicate.name.lower()] = (duplicate, inherited_clips)
         elif action_type == "mute_track":
-            track = self._find_track(action.get("track_name"))
-            if track:
-                track.mute = True
+            track = self._find_track(action.get("track_name"), unique=True)
+            deferred_mutes.append(track)
         elif action_type == "copy_session_to_arrangement":
             self._copy_session_to_arrangement(action)
         elif action_type == "load_stock_instruments":
@@ -148,10 +167,8 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
             track = self._find_track(action.get("track_name"))
             send_index = int(action.get("send_index", 0))
             track.mixer_device.sends[send_index].value = max(0.0, min(1.0, float(action.get("value", 0))))
-        elif action_type == "add_device":
-            self._log("unsupported", "Device insertion is not enabled in this bridge yet", action)
         else:
-            self._log("unsupported", "Unknown action type: %s" % action_type, action)
+            raise RuntimeError("Unsupported action type: %s" % action_type)
 
     def _rename_tracks_from_devices(self):
         renamed = []
@@ -583,7 +600,7 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
             self._schedule_route_retry(source_track, target_track, attempts_left, str(exc))
 
     def _create_midi_track(self, name):
-        track = self._find_track(name, required=False)
+        track = self._find_track(name, required=False, unique=True)
         if track:
             return track
         self.song().create_midi_track(-1)
@@ -592,18 +609,46 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
         return track
 
     def _duplicate_track(self, name):
-        track = self._find_track(name, required=False)
-        if not track:
-            self._log("error", "Cannot duplicate missing track: %s" % name)
-            return
+        track = self._find_track(name, unique=True)
+        copy_name = "%s Copy" % name
+        if self._find_track(copy_name, required=False) is not None:
+            raise RuntimeError("Cannot duplicate %s: track %s already exists" % (name, copy_name))
+
+        song = self.song()
+        before = tuple(song.tracks)
+        before_ids = tuple(self._live_identity(item) for item in before)
+        if len(set(before_ids)) != len(before_ids):
+            raise RuntimeError("Could not disambiguate track identities before duplicating %s" % name)
+        copy_index = before_ids.index(self._live_identity(track)) + 1
         try:
-            index = list(self.song().tracks).index(track)
-            self.song().duplicate_track(index)
-            # Rename the newly duplicated track (typically placed at index + 1)
-            new_track = self.song().tracks[index + 1]
-            new_track.name = "%s Copy" % name
+            song.duplicate_track(copy_index - 1)
         except Exception as exc:
-            self._log("error", "Failed to duplicate track: %s" % exc)
+            raise RuntimeError("Failed to duplicate track %s: %s" % (name, exc)) from exc
+
+        after = tuple(song.tracks)
+        after_ids = tuple(self._live_identity(item) for item in after)
+        if (len(after_ids) != len(before_ids) + 1
+                or after_ids[:copy_index] + after_ids[copy_index + 1:] != before_ids
+                or after_ids[copy_index] in before_ids):
+            raise RuntimeError("Could not verify the duplicate of %s at the expected track position" % name)
+        duplicate = after[copy_index]
+        if any(item.name.lower() == copy_name.lower() for item in before):
+            raise RuntimeError("Cannot rename duplicate: track %s already exists" % copy_name)
+        duplicate.name = copy_name
+        if duplicate.name != copy_name:
+            raise RuntimeError("Live did not name the duplicate %s" % copy_name)
+
+        inherited_clips = {}
+        for scene_index, (source_slot, copy_slot) in enumerate(zip(track.clip_slots, duplicate.clip_slots)):
+            if (source_slot.has_clip and copy_slot.has_clip
+                    and self._live_identity(source_slot) != self._live_identity(copy_slot)
+                    and self._live_identity(source_slot.clip) != self._live_identity(copy_slot.clip)):
+                inherited_clips[scene_index] = (copy_slot, copy_slot.clip)
+        return duplicate, inherited_clips
+
+    @staticmethod
+    def _live_identity(obj):
+        return getattr(obj, "_live_ptr", None) or id(obj)
 
     def _create_audio_track(self, name):
         track = self._find_track(name, required=False)
@@ -626,17 +671,38 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
             self.song().create_scene(-1)
         self.song().scenes[scene_index].name = action.get("name", "AI Scene")
 
-    def _create_midi_clip(self, action):
+    def _create_midi_clip(self, action, fresh_duplicate=None):
         track_name = action.get("track_name") or "AI MIDI"
-        track = self._create_midi_track(track_name)
         scene_index = int(action.get("scene_index", 0))
+        length = float(action.get("length_beats", 16))
+        if scene_index < 0 or not math.isfinite(length) or length <= 0:
+            raise RuntimeError("MIDI clip requires a nonnegative scene index and positive finite length")
+
+        inherited = None
+        if fresh_duplicate is None:
+            track = self._create_midi_track(track_name)
+        else:
+            duplicate, inherited_clips = fresh_duplicate
+            track = self._find_track(track_name, unique=True)
+            if self._live_identity(track) != self._live_identity(duplicate):
+                raise RuntimeError("Could not verify the destination is the new duplicate: %s" % track_name)
+            inherited = inherited_clips.pop(scene_index, None)
+        if not track.has_midi_input:
+            raise RuntimeError("Track is not a MIDI track: %s" % track_name)
+
         while len(self.song().scenes) <= scene_index:
             self.song().create_scene(-1)
         slot = track.clip_slots[scene_index]
-        length = float(action.get("length_beats", 16))
         if slot.has_clip:
+            if inherited is None or (self._live_identity(slot), self._live_identity(slot.clip)) != (
+                    self._live_identity(inherited[0]), self._live_identity(inherited[1])):
+                raise RuntimeError("MIDI clip slot is occupied on %s at scene %s" % (track_name, scene_index + 1))
             slot.delete_clip()
+            if slot.has_clip:
+                raise RuntimeError("Live did not clear the inherited clip on %s" % track_name)
         slot.create_clip(length)
+        if not slot.has_clip:
+            raise RuntimeError("Live did not create the MIDI clip on %s" % track_name)
         clip = slot.clip
         clip.name = action.get("clip_name") or "Generated MIDI"
         self._write_notes(clip, action.get("notes", []))
@@ -714,15 +780,17 @@ class Vibelton(AudioBridge, CompositionBridge, ControlSurface):
 
         raise RuntimeError("This Live build does not expose a supported clip note writer")
 
-    def _find_track(self, name, required=True):
+    def _find_track(self, name, required=True, unique=False):
         if not name:
             if required:
                 raise RuntimeError("Track name is required")
             return None
         wanted = str(name).lower()
-        for track in self.song().tracks:
-            if track.name.lower() == wanted:
-                return track
+        matches = [track for track in self.song().tracks if track.name.lower() == wanted]
+        if unique and len(matches) > 1:
+            raise RuntimeError("Ambiguous track name: %s" % name)
+        if matches:
+            return matches[0]
         if required:
             raise RuntimeError("Track not found: %s" % name)
         return None

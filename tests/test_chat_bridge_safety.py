@@ -80,6 +80,7 @@ class Song:
     def __init__(self, tracks):
         self.tracks = list(tracks)
         self.scenes = [object()]
+        self.tempo = 120
         self.duplicate_track = Mock(side_effect=self._insert_copy)
 
     def _insert_copy(self, index):
@@ -162,16 +163,87 @@ class ChatBridgeSafetyTests(unittest.TestCase):
         self.song.duplicate_track.side_effect = RuntimeError("Live refused to duplicate the track")
         self.assert_failed_duplicate()
 
+    def test_mute_before_failed_duplicate_leaves_original_audible(self):
+        self.song.duplicate_track.side_effect = RuntimeError("Live refused to duplicate the track")
+        self.run_command(
+            {"type": "mute_track", "track_name": "Bass"},
+            {"type": "duplicate_track", "track_name": "Bass"},
+        )
+        self.song.duplicate_track.assert_called_once_with(0)
+        self.assertEqual([self.original, self.neighbor], self.song.tracks)
+        self.assertFalse(self.original.mute)
+        self.assert_original_clip_preserved()
+        self.assert_failed_command(r"live refused to duplicate")
+
     def test_duplicate_no_op_leaves_original_audible_and_fails_command(self):
         self.song.duplicate_track.side_effect = None
         self.song.duplicate_track.return_value = None
         self.assert_failed_duplicate()
+
+    def test_duplicate_at_unexpected_position_does_not_rename_either_track(self):
+        misplaced = Track("Misplaced duplicate")
+        self.song.duplicate_track.side_effect = lambda index: self.song.tracks.append(misplaced)
+        self.run_command(
+            {"type": "duplicate_track", "track_name": "Bass"},
+            {"type": "mute_track", "track_name": "Bass"},
+        )
+        self.assertEqual([self.original, self.neighbor, misplaced], self.song.tracks)
+        self.assertEqual(("Keys", "Misplaced duplicate"), (self.neighbor.name, misplaced.name))
+        self.assertFalse(self.original.mute)
+        self.assert_original_clip_preserved()
+        self.assert_failed_command(r"duplicat|position")
+
+    def test_duplicate_rejects_case_insensitive_copy_name_collision(self):
+        existing_copy_clip = Clip("User variation", 8, ORIGINAL_NOTES)
+        existing_copy = Track("bASS cOPY", existing_copy_clip)
+        self.song.tracks.append(existing_copy)
+        self.run_command(
+            {"type": "duplicate_track", "track_name": "Bass"},
+            {"type": "mute_track", "track_name": "Bass"},
+            create_clip_action("Bass Copy"),
+        )
+        self.song.duplicate_track.assert_not_called()
+        self.assertEqual([self.original, self.neighbor, existing_copy], self.song.tracks)
+        self.assertFalse(self.original.mute)
+        self.assert_original_clip_preserved()
+        self.assertEqual([], existing_copy.clip_slots[0].operations)
+        self.assertIs(existing_copy_clip, existing_copy.clip_slots[0].clip)
+        self.assert_failed_command(r"exists|collis")
+
+    def test_duplicate_rejects_ambiguous_source_name(self):
+        other_bass = Track("BASS")
+        self.song.tracks.append(other_bass)
+        self.run_command(
+            {"type": "duplicate_track", "track_name": "Bass"},
+            {"type": "mute_track", "track_name": "Bass"},
+        )
+        self.song.duplicate_track.assert_not_called()
+        self.assertFalse(self.original.mute)
+        self.assertFalse(other_bass.mute)
+        self.assert_original_clip_preserved()
+        self.assert_failed_command(r"ambig|multiple")
 
     def test_unsupported_add_device_reports_failure_for_the_command(self):
         self.run_command(
             {"type": "add_device", "track_name": "Bass", "device_name": "Compressor"},
         )
         self.assert_failed_command(r"device|add_device")
+
+    def test_unsupported_add_device_fails_before_earlier_writes(self):
+        self.run_command(
+            {"type": "set_tempo", "bpm": 130},
+            {"type": "add_device", "track_name": "Bass", "device_name": "Compressor"},
+        )
+        self.assertEqual(120, self.song.tempo)
+        self.assert_failed_command(r"device|add_device")
+
+    def test_unknown_action_reports_failure_before_earlier_writes(self):
+        self.run_command(
+            {"type": "set_tempo", "bpm": 130},
+            {"type": "unknown_action"},
+        )
+        self.assertEqual(120, self.song.tempo)
+        self.assert_failed_command(r"unknown_action")
 
     def test_create_midi_clip_refuses_an_occupied_slot(self):
         self.run_command(create_clip_action("Bass"))
@@ -202,6 +274,24 @@ class ChatBridgeSafetyTests(unittest.TestCase):
         self.assert_original_clip_preserved()
         self.assert_completed_command()
 
+    def test_duplicate_accepts_refreshed_wrappers_with_stable_live_identities(self):
+        self.original._live_ptr = 100
+        self.neighbor._live_ptr = 200
+
+        def replace_wrappers_and_insert_copy(index):
+            self.song.tracks = [copy.copy(track) for track in self.song.tracks]
+            self.song._insert_copy(index)
+            self.song.tracks[index + 1]._live_ptr = 300
+
+        self.song.duplicate_track.side_effect = replace_wrappers_and_insert_copy
+        self.run_command({"type": "duplicate_track", "track_name": "Bass"})
+
+        self.song.duplicate_track.assert_called_once_with(0)
+        self.assertEqual([(100, "Bass"), (300, "Bass Copy"), (200, "Keys")],
+                         [(track._live_ptr, track.name) for track in self.song.tracks])
+        self.assert_original_clip_preserved()
+        self.assert_completed_command()
+
     def test_duplicate_and_mute_allows_mutation_of_the_new_copy(self):
         self.run_command(
             {"type": "duplicate_track", "track_name": "Bass"},
@@ -220,6 +310,50 @@ class ChatBridgeSafetyTests(unittest.TestCase):
         self.assertIsNot(clip, self.original_clip)
         self.assertEqual(("Variation", 4, NEW_NOTES), (clip.name, clip.length, clip.notes))
         self.assert_completed_command()
+
+    def test_failed_note_write_on_duplicate_keeps_original_audible(self):
+        with patch.object(Clip, "set_notes", side_effect=RuntimeError("Live rejected notes")):
+            self.run_command(
+                {"type": "duplicate_track", "track_name": "Bass"},
+                {"type": "mute_track", "track_name": "Bass"},
+                create_clip_action("Bass Copy"),
+                {"type": "set_tempo", "bpm": 130},
+            )
+        self.song.duplicate_track.assert_called_once_with(0)
+        self.assertFalse(self.original.mute)
+        self.assert_original_clip_preserved()
+        self.assertEqual(120, self.song.tempo)
+        self.assert_failed_command(r"rejected notes")
+
+    def test_fresh_duplicate_permission_does_not_carry_into_next_command(self):
+        self.run_command({"type": "duplicate_track", "track_name": "Bass"})
+        self.assert_completed_command()
+        self.bridge._log.reset_mock()
+        duplicate_slot = self.song.tracks[1].clip_slots[0]
+        inherited_clip = duplicate_slot.clip
+
+        self.run_command(create_clip_action("Bass Copy"))
+
+        self.assertEqual([], duplicate_slot.operations)
+        self.assertIs(inherited_clip, duplicate_slot.clip)
+        self.assertEqual(ORIGINAL_NOTES, inherited_clip.notes)
+        self.assert_original_clip_preserved()
+        self.assert_failed_command(r"occup")
+
+    def test_second_write_refuses_to_replace_the_generated_clip(self):
+        second_clip = dict(create_clip_action("Bass Copy"), clip_name="Second variation")
+        self.run_command(
+            {"type": "duplicate_track", "track_name": "Bass"},
+            {"type": "mute_track", "track_name": "Bass"},
+            create_clip_action("Bass Copy"),
+            second_clip,
+        )
+        duplicate_slot = self.song.tracks[1].clip_slots[0]
+        self.assertEqual(["delete", "create"], duplicate_slot.operations)
+        self.assertEqual("Variation", duplicate_slot.clip.name)
+        self.assertFalse(self.original.mute)
+        self.assert_original_clip_preserved()
+        self.assert_failed_command(r"occup")
 
     def test_create_midi_clip_writes_notes_into_an_empty_slot(self):
         self.run_command(create_clip_action("Keys"))
