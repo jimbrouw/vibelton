@@ -10,12 +10,12 @@
 
 ## In progress
 
-- Awaiting Jim's decision. No implementation or Live operations are running.
+- Jim approved hybrid MCP on 22 December. Step 1 is in progress. Restore normal test discovery, reproduce the four safety cases before patching, verify fixes and document the counterexamples. Update the README and schedule real Live verification.
 
 ## Blocked or awaiting a decision
 
 - Live verification is unavailable. The status URL returned HTTP 404 and the last bridge state is disconnected. No restart, installation, Set operation or Live command was attempted.
-- Jim chooses the architecture before implementation or Phase 2. Changes to confirmation, review or recovery require separate approval.
+- Stop after Step 1 for review. Read-only MCP comes next. MCP writes require separate approval and real Live evidence of native single undo.
 - Agent-driven writes would require verified native single undo and a way to reconcile failed readbacks. Fake-host probes reproduced a changed value reported as Failed and a muted original after a failed duplicate.
 
 ## Decisions
