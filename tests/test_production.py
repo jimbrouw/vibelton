@@ -116,6 +116,43 @@ class ProductionServiceTests(unittest.TestCase):
         self.assertEqual('set_track_mixer', self.enqueued[1]['actions'][0]['actions'][0]['type'])
         self.assertEqual(0.0, self.enqueued[1]['actions'][0]['actions'][0]['values']['pan'])
 
+    def test_partial_parameter_rollback_restores_only_the_changed_target(self) -> None:
+        from tests.test_production_bridge import FaultyWriteParameter, Song, module, NS
+
+        song = Song()
+        song.file_path = self.state['production']['set_path']
+        param = FaultyWriteParameter(raises_after_write=True, can_restore=False)
+        song.tracks[0].devices = [NS(name='Filter', class_name='Filter', parameters=[param])]
+        bridge = module.CompositionBridge()
+        with patch.object(module.os.path, 'expanduser', return_value=str(self.root)), \
+                patch.object(production.queue, 'QUEUE_DIR', self.root / '.vibelton'):
+            bridge._composition_init()
+            bridge.song = lambda: song
+            bridge._log = lambda *args: None
+            self.state.update(session_id=bridge._composition_session, production=bridge._production_state())
+            tid = self.state['production']['tracks'][0]['id']
+            target = dict(type='set_device_parameter', target_track_id=tid, device_index=0, parameter_index=0)
+            plan = production.create_plan({
+                'intent': 'Check recovery', 'snapshot_name': 'Before',
+                'actions': [dict(target, value=.82),
+                            dict(type='set_track_mixer', target_track_id=tid, values={'pan': .2})],
+            })
+            job = production.execute({'plan_id': plan['id'], 'working_copy_confirmed': True})
+            with self.assertRaises(RuntimeError):
+                bridge._production_apply(self.enqueued[0]['actions'][0])
+            self.state['production'] = bridge._production_state()
+            self.assertEqual(.8, param.value)
+            self.assertEqual('Partial failure', production.job_status(job['id'])['status'])
+            param.can_restore = True
+            payload = {'job_id': job['id'], 'working_copy_confirmed': True}
+            self.assertEqual(1, production.rollback(dict(payload, dry_run=True))['total'])
+            undo = production.rollback(payload)
+            command = self.enqueued[1]['actions'][0]
+            self.assertEqual([dict(target, value=.1)], command['actions'])
+            bridge._production_apply(command)
+            self.assertEqual('Applied', production.job_status(undo['id'])['status'])
+            self.assertEqual(.1, param.value)
+
     def test_dry_run_rollback_of_a_mixer_job_queues_nothing(self) -> None:
         plan = self.make_plan()
         job = production.execute({'plan_id': plan['id'], 'working_copy_confirmed': True})
