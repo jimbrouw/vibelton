@@ -70,7 +70,7 @@ def check(set_path: str | None) -> dict[str, Any]:
     if wanted.lower() not in name.lower():
         return dict(base, allowed=False, reason="original_set",
                     message=f"“{name}” does not look like a working copy (its name must contain “{wanted}”). "
-                            "Scaffolding is disabled to protect your original Set. Use Save Live Set As… first.")
+                            "Vibelton will not change it, to protect your original Set. Use Save Live Set As… first.")
     return dict(base, allowed=True, reason="working_copy", message=f"Working copy: {name}")
 
 

@@ -12,7 +12,7 @@ A local natural-language copilot for Ableton Live 12.
 
 `Vibelton` is the canonical Remote Script for V2.1 work. The old `AbletonCopilotArranger` script has been moved to `legacy/` because it does not contain the current Finisher duplicate/mute actions.
 
-The Python app includes **Finish & Produce**, **Compose MIDI**, **Prompt Library** and **Song Builder**. The Next.js home is a separate stub. The local file queue connects the server to the Live Remote Script. Supported actions include tempo, transport, tracks, scenes, generated MIDI, routing and mixing, selected clip copies, and Finisher operations. Chat queues actions directly. The bridge refuses to overwrite an existing MIDI clip. Finisher can replace an inherited clip only on the new duplicate it just verified. A failed duplication leaves the original track’s mute state unchanged. A later failure can leave a new duplicate behind. Production and Composition Lab have separate review and confirmation flows.
+The Python app includes **Finish & Produce**, **Compose MIDI**, **Prompt Library** and **Song Builder**. The Next.js home is a separate stub. The local file queue connects the server to the Live Remote Script. Supported actions include tempo, transport, tracks, scenes, generated MIDI, routing and mixing, selected clip copies, and Finisher operations. Chat only proposes changes: review them, confirm a saved working copy, then press **Apply to Ableton Live**. Chat changes have no recorded Vibelton rollback. The bridge refuses to overwrite an existing MIDI clip. Finisher can replace an inherited clip only on the new duplicate it just verified. A failed duplication leaves the original track’s mute state unchanged. A later failure can leave a new duplicate behind. Production and Composition Lab have separate review and confirmation flows.
 
 The bridge can read and edit indexed parameters among at most 16 exposed parameters on each top-level device, with readback and inverse snapshots. When a write throws or readback disagrees, the bridge tries to restore the original. A partial result requires checking the recorded changes before rollback. Generic device/effect insertion remains unsupported. Stock instrument and VST browser loaders are candidate-based and do not yet verify the resulting chain. Automation, reliable by-name control, and patch recreation are not established.
 
@@ -139,7 +139,7 @@ Tests cover planning, theory, local APIs, samples, analysis, Composition Lab, Pr
 
 - Mix and device undo notices can appear before Live confirms rollback. Check the actual job and the values in Live.
 - Stock-instrument loading depends on Ableton's browser search API and local library contents. One real-Live check loaded Operator on the intended track only. Other instruments are unverified.
-- A failed arrangement job can still log `command_complete`. Trust the job status, not the event log.
+- Each command logs one final event: `command_complete` or `error`. This is tested on fake Live objects and still needs a real-Live check. `command_complete` means the bridge finished, not that the result was verified. Use the job status and check Live.
 - Unsupported device insertion fails the command before dispatch. The bridge reports an error with the command ID.
 - Arrangement copy requires `duplicate_clip_to_arrangement` on the target track. See the dated results below.
 - [Unverified] Listening-panel results have not been collected yet.

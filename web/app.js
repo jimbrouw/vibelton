@@ -1218,7 +1218,7 @@ promptGrid.addEventListener("click", (event) => {
   if (!selected) return;
   prompt.value = customizePrompt(selected.text);
   prompt.focus();
-  // Song Sketch session arrangers auto-submit directly to Ableton
+  // Song Sketch session arrangers auto-submit to get a proposal for review
   if (activeTab === "full-arrangers") {
     form.requestSubmit();
   }
@@ -1269,7 +1269,7 @@ form.addEventListener("submit", async (event) => {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Request failed");
 
-    addMessage("assistant", data.reply, data.command && data.command.actions);
+    addMessage("assistant", data.reply, data.draft);
     renderEvents(data.events || []);
     refreshStatus();
   } catch (error) {
@@ -1510,22 +1510,13 @@ function customizePrompt(text) {
   return additions.length ? `${text}\n\nCustom direction: ${additions.join(" ")}` : text;
 }
 
-function addMessage(role, text, actions) {
+function addMessage(role, text, draft) {
   const article = document.createElement("article");
   article.className = `message ${role}`;
   const paragraph = document.createElement("p");
   paragraph.textContent = text;
   article.appendChild(paragraph);
-  if (actions && actions.length) {
-    const details = document.createElement("details");
-    details.className = "message-tech-details";
-    const summary = document.createElement("summary");
-    summary.textContent = `Queued ${actions.length} action${actions.length === 1 ? "" : "s"} for Ableton (view technical details)`;
-    const pre = document.createElement("pre");
-    pre.textContent = JSON.stringify(actions, null, 2);
-    details.append(summary, pre);
-    article.appendChild(details);
-  }
+  if (draft) article.appendChild(buildReviewCard(draft));
   if (role === "assistant") {
     const feedback = document.createElement("div");
     feedback.className = "feedback-actions";
@@ -1542,6 +1533,94 @@ function addMessage(role, text, actions) {
   }
   messages.prepend(article);
   return article;
+}
+
+function textElement(tag, text, className) {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+
+// Chat only proposes. Live changes when the user ticks the box and presses Apply.
+function buildReviewCard(draft) {
+  const card = document.createElement("div");
+  card.className = "chat-review";
+
+  const status = textElement("p", "Nothing has been sent to Live yet.", "chat-review-status");
+  status.setAttribute("role", "status");
+
+  const list = document.createElement("ul");
+  list.className = "chat-review-list";
+  draft.summaries.forEach((line) => list.appendChild(textElement("li", line)));
+
+  card.append(textElement("strong", "Review these changes"), status, list);
+  if (draft.set_name) card.appendChild(textElement("p", `Live Set: ${draft.set_name}`));
+  card.appendChild(textElement("p", "Chat changes have no recorded Vibelton rollback."));
+
+  if (draft.can_apply) {
+    const confirmLabel = document.createElement("label");
+    confirmLabel.className = "chat-review-confirm";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    confirmLabel.append(checkbox, textElement("span", "This is a saved working copy"));
+
+    const applyButton = textElement("button", "Apply to Ableton Live", "primary-button chat-review-apply");
+    applyButton.type = "button";
+    applyButton.disabled = true;
+
+    checkbox.addEventListener("change", () => {
+      applyButton.disabled = !checkbox.checked;
+    });
+    applyButton.addEventListener("click", () => applyDraft(draft, checkbox, applyButton, status));
+    card.append(confirmLabel, applyButton);
+  } else {
+    card.appendChild(textElement("p", `Cannot apply: ${draft.reason}`, "prod-warning"));
+  }
+
+  const details = document.createElement("details");
+  details.className = "message-tech-details";
+  details.append(
+    textElement("summary", "Technical details"),
+    textElement("pre", JSON.stringify(draft.actions, null, 2)),
+  );
+  card.appendChild(details);
+  return card;
+}
+
+async function applyDraft(draft, checkbox, applyButton, status) {
+  applyButton.disabled = true;
+  checkbox.disabled = true;
+  status.textContent = "Sending to Live…";
+
+  let response;
+  let data;
+  try {
+    response = await fetch("/api/chat/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ draft_id: draft.id, working_copy_confirmed: checkbox.checked }),
+    });
+    data = await response.json();
+  } catch (error) {
+    status.textContent = "Vibelton did not answer, so the result is unknown. Check Live before you send the message again.";
+    return;
+  }
+
+  if (!response.ok) {
+    const reason = data.error || "Request failed";
+    status.textContent = reason;
+    // A spent proposal stays locked. Otherwise the box must be ticked again before a retry.
+    if (!/uncertain|already been submitted|no longer available/i.test(reason)) {
+      status.textContent = `Not sent. ${reason}`;
+      checkbox.checked = false;
+      checkbox.disabled = false;
+    }
+    return;
+  }
+
+  status.textContent = `Queued ${data.action_count} action${data.action_count === 1 ? "" : "s"}. Check Live to see what changed.`;
+  refreshStatus();
 }
 
 async function sendFeedback(rating, reply, container) {
