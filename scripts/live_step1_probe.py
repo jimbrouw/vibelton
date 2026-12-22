@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""Real-Live probes for the Step 1 safety fixes, run through the bridge queue only.
+
+Writes to one named disposable Set and refuses anything else. Each stage logs its expected result before
+sending, stops at the first mismatch and never resends. Plans, jobs and revisions go under --out, so the
+real ~/.vibelton stores stay untouched. Never imports the server: no .env.local and no cloud planner.
+
+    python3 scripts/live_step1_probe.py --set "<path to .als>" --session <id> --out output/step1/live STAGE
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from vibelton import composition, composition_service, production, queue, working_copy  # noqa: E402
+
+ARGS = None
+KNOWN = {"1-MIDI", "3-Audio", "4-Audio"}
+COLLISION, DUP, DEVICE = "1-MIDI Copy", "Step1 Dup", "Step1 Synth"
+KICK, BASS, OTHER = "Kick", "Bass", "Step1 Unrelated"
+
+
+class Mismatch(Exception):
+    pass
+
+
+def label(name):
+    """Long unexpected names (CE-05 clipboard text) are only ever shown as a hash."""
+    return name if len(name) <= 40 else "sha256:" + hashlib.sha256(name.encode()).hexdigest()[:12]
+
+
+def log(kind, **data):
+    row = {"at": round(time.time(), 3), "stage": ARGS.stage, "kind": kind, **data}
+    with (Path(ARGS.out) / "evidence.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row, sort_keys=True) + "\n")
+    print(kind.upper(), json.dumps(data, sort_keys=True)[:1500])
+
+
+def expect(text, ok, **observed):
+    log("pass" if ok else "MISMATCH", check=text, observed=observed)
+    if not ok:
+        raise Mismatch(text)
+
+
+def live(after=0.0, timeout=60.0):
+    """A fresh state from the one approved Set and session, or stop."""
+    deadline = time.time() + timeout
+    while True:
+        state = queue.current_state()
+        if state.get("connected") and time.time() - float(state.get("updated_at") or 0) < 5 and state["updated_at"] > after:
+            break
+        if time.time() > deadline:
+            raise Mismatch("Live heartbeat is stale")
+        time.sleep(0.2)
+    if state.get("set_path") != ARGS.set or state.get("session_id") != ARGS.session:
+        raise Mismatch("Live is not on the approved disposable Set and session")
+    working_copy.require(state["set_path"])
+    return state
+
+
+def tracks(state):
+    return state["production"]["tracks"]
+
+
+def track(state, name):
+    found = [t for t in tracks(state) if t["name"] == name]
+    if len(found) != 1:
+        raise Mismatch("Expected exactly one track %s" % name)
+    return found[0]
+
+
+def shape(state):
+    """Everything the bridge exposes about the Set. Track mute is NOT exposed."""
+    return production._observable_rollback_revision(state["production"])
+
+
+def events_after(offset):
+    with queue.EVENTS_FILE.open("rb") as handle:
+        handle.seek(offset)
+        return [json.loads(line) for line in handle.read().decode().splitlines() if line.strip()]
+
+
+def settle(offset, command_id, timeout=120.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        rows = events_after(offset)
+        done = [e for e in rows if e["type"] in ("command_complete", "error") and e["data"].get("command_id") == command_id]
+        if done:
+            return live(after=done[-1]["created_at"], timeout=60), rows, done
+        time.sleep(0.2)
+    raise Mismatch("No bridge verdict for command %s; not resending" % command_id)
+
+
+def send(actions, expected):
+    live()
+    log("expected", actions=[a["type"] for a in actions], expected=expected)
+    offset = queue.EVENTS_FILE.stat().st_size
+    command = queue.enqueue(actions, source="step1-live-probe")
+    state, rows, done = settle(offset, command["id"])
+    log("verdict", command_id=command["id"], events=[[e["type"], e["message"][:200]] for e in rows if e["type"] != "debug"])
+    return state, [e["type"] for e in done], done[-1]["message"]
+
+
+def refused(actions, expected, contains):
+    before = live()
+    state, kinds, message = send(actions, expected)
+    expect("command-specific error and no command_complete", kinds == ["error"], kinds=kinds, message=message)
+    expect("error names the cause", contains in message, message=message)
+    expect("no exported Set state changed", shape(before) == shape(state),
+           tracks=[label(t["name"]) for t in tracks(state)], tempo=state["tempo"])
+    return state
+
+
+def steady(state, seconds=3.0, timeout=30.0):
+    """Live fills in some fields (a new track's routing label) a moment later; plan only once that stops."""
+    since, deadline = time.time(), time.time() + timeout
+    while time.time() - since < seconds:
+        if time.time() > deadline:
+            raise Mismatch("Set state never settled")
+        time.sleep(0.3)
+        fresh = live()
+        if fresh["production"]["revision"] != state["production"]["revision"]:
+            since = time.time()
+        state = fresh
+    return state
+
+
+def accepted(actions, expected):
+    state, kinds, message = send(actions, expected)
+    expect("command completed", kinds == ["command_complete"], kinds=kinds, message=message)
+    return steady(state)
+
+
+def run_job(submit, expected, status="Applied"):
+    live()
+    log("expected", expected=expected)
+    offset = queue.EVENTS_FILE.stat().st_size
+    job = submit()
+    state, _rows, done = settle(offset, job["command_id"])
+    service = production if "plan_id" in job else composition_service
+    job = service.job_status(job["id"])
+    execution = job.get("execution", {})
+    log("job", id=job["id"], status=job["status"], events=[e["type"] for e in done],
+        completed=execution.get("completed_actions", execution.get("completed_clips")), error=execution.get("error"),
+        before=execution.get("before"), after=execution.get("after"))
+    expect("execution file reports %s" % status, job["status"] == status, status=job["status"], error=execution.get("error"))
+    return job, live(after=done[-1]["created_at"])
+
+
+def execute(plan):
+    return lambda: production.execute({"plan_id": plan["id"], "working_copy_confirmed": True})
+
+
+def roll_back(job, removable, baseline):
+    before = live()
+    dry = production.rollback({"job_id": job["id"], "working_copy_confirmed": True, "dry_run": True})
+    expect("dry run previews %d item(s)" % removable, dry["removable_count"] == removable and not dry["skipped"], summary=dry["summary"])
+    expect("dry run changed nothing", shape(live(after=time.time())) == shape(before))
+    undone, state = run_job(lambda: production.rollback({"job_id": job["id"], "working_copy_confirmed": True}),
+                            "rollback restores the exact exported state from before the job")
+    expect("exported state equals the pre-job state", shape(state) == baseline)
+    return undone, state
+
+
+def notes(state, name, scene):
+    found = next(t for t in state["tracks"] if t["name"] == name)
+    return found["session_clip_summaries"][str(scene)]["notes_preview"]
+
+
+def clip(name, clip_name, pitches, length=16, scene=0, step=1.0):
+    return {"type": "create_midi_clip", "track_name": name, "scene_index": scene, "length_beats": length, "clip_name": clip_name,
+            "notes": [{"pitch": p, "start": i * step, "duration": 0.5, "velocity": 90} for i, p in enumerate(pitches)]}
+
+
+# --- stages, in order ---------------------------------------------------------------------------------
+
+def insertion():
+    before = live()
+    expect("baseline is the untouched four-track Set", len(tracks(before)) == 4 and before["tempo"] == 120.0
+           and KNOWN <= {t["name"] for t in tracks(before)} and not any(t["session_clips"] or t["arrangement_clips"] or t["devices"] for t in tracks(before)),
+           tracks=[label(t["name"]) for t in tracks(before)])
+    refused([{"type": "set_tempo", "bpm": 133}, {"type": "add_device", "track_name": "1-MIDI", "device_name": "Reverb"}],
+            "error for this command, no completion, tempo stays 120 and no device appears", "Unsupported action type: add_device")
+
+
+def collision():
+    before = live()
+    state = accepted([{"type": "create_midi_track", "name": COLLISION}, clip("1-MIDI", "Source", [60, 63, 67])],
+                     "one track named exactly 1-MIDI Copy is appended and 1-MIDI gains one clip")
+    names = [t["name"] for t in tracks(state)]
+    expect("label read back exactly, others unchanged", names == [t["name"] for t in tracks(before)] + [COLLISION], tracks=[label(n) for n in names])
+    refused([{"type": "mute_track", "track_name": "1-MIDI"}, {"type": "duplicate_track", "track_name": "1-MIDI"}],
+            "error, no completion, no new track, clip kept. Mute needs a look at Live: 1-MIDI must be ON", "already exists")
+
+
+def duplicate():
+    accepted([{"type": "create_midi_track", "name": DUP}, clip(DUP, "Dup source", [48, 51, 55])], "a separate source track with one clip")
+    before = live()
+    state = accepted([{"type": "duplicate_track", "track_name": DUP}, clip(DUP + " Copy", "Mutated", [72, 75], scene=0),
+                      {"type": "mute_track", "track_name": DUP}],
+                     "adjacent verified copy, only its inherited clip replaced, source clip kept. Look at Live: Step1 Dup must be OFF, its copy ON")
+    names, old = [t["name"] for t in tracks(state)], [t["name"] for t in tracks(before)]
+    at = old.index(DUP) + 1
+    expect("copy sits directly after its source", names == old[:at] + [DUP + " Copy"] + old[at:], tracks=[label(n) for n in names])
+    expect("source clip unchanged", track(state, DUP)["session_clips"] == track(before, DUP)["session_clips"])
+    expect("copy holds the new notes", [n["pitch"] for n in notes(state, DUP + " Copy", 0)] == [72, 75], notes=notes(state, DUP + " Copy", 0))
+
+
+def occupied():
+    refused([clip("1-MIDI", "Overwrite", [40, 41])], "error, original clip fingerprint unchanged", "slot is occupied")
+
+
+def device():
+    accepted([{"type": "create_midi_track", "name": DEVICE}], "a track for one stock synth")
+    before = live()
+    state = accepted([{"type": "load_stock_instruments", "tracks": {DEVICE: ["Operator"]}}], "Operator loads on that track only")
+    deadline = time.time() + 30
+    while not track(state, DEVICE)["devices"] and time.time() < deadline:
+        time.sleep(0.5)
+        state = live()
+    devices = track(state, DEVICE)["devices"]
+    log("devices", devices=devices)
+    expect("exactly one Operator loaded", [d["class_name"] for d in devices] == ["Operator"], devices=[(d["name"], d["class_name"]) for d in devices])
+    strip = lambda s: [(t["name"], t["devices"]) for t in tracks(s) if t["name"] != DEVICE]
+    expect("no other device chain changed", strip(before) == strip(state))
+
+
+def parameters():
+    state = live()
+    target = track(state, DEVICE)
+    params = target["devices"][0]["parameters"]
+    smooth = next(p for p in params if not p["is_quantized"] and p["min"] == 0.0 and p["max"] == 1.0)
+    stepped = next(p for p in params if p["is_quantized"] and p["max"] - p["min"] >= 1)
+    fraction = stepped["min"] + 0.4
+    wanted = 0.25 if smooth["value"] != 0.25 else 0.5
+
+    def change(param, value):
+        return {"track_id": target["id"], "device_index": 0, "parameter_index": param["index"], "value": value}
+
+    def value(s, param):
+        return track(s, DEVICE)["devices"][0]["parameters"][param["index"]]["value"]
+
+    baseline = shape(state)
+    log("parameters", smooth=smooth, stepped=stepped, wanted=wanted, fraction=fraction)
+    # 1. ordinary write and rollback
+    job, state = run_job(execute(production.create_device_parameter_plan({"changes": [change(smooth, wanted)]})), "%s reads back %s" % (smooth["name"], wanted))
+    expect("requested value observed in Live", abs(value(state, smooth) - wanted) < 1e-6, original=smooth["value"], requested=wanted, observed=value(state, smooth))
+    _undo, state = roll_back(job, 1, baseline)
+    expect("original value restored", value(state, smooth) == smooth["value"], observed=value(state, smooth))
+    # 2. a write Live itself will not hold exactly
+    job, state = run_job(execute(production.create_device_parameter_plan({"changes": [change(stepped, fraction)]})),
+                         "Live snaps %s so readback fails, the original is restored and the job is Failed" % stepped["name"], status="Failed")
+    expect("stepped parameter back at its original and state exact", value(state, stepped) == stepped["value"] and shape(state) == baseline,
+           requested=fraction, observed=value(state, stepped))
+    # 3. good write, then the rejected one
+    job, state = run_job(execute(production.create_device_parameter_plan({"changes": [change(smooth, wanted), change(stepped, fraction)]})),
+                         "first write stays and is recorded, second is restored, job is Partial failure", status="Partial failure")
+    expect("only the first change remains", abs(value(state, smooth) - wanted) < 1e-6 and value(state, stepped) == stepped["value"],
+           smooth=value(state, smooth), stepped=value(state, stepped), recorded=len(job["execution"]["before"]))
+    _undo, state = roll_back(job, 1, baseline)
+    expect("partial job fully reversed", value(state, smooth) == smooth["value"] and value(state, stepped) == stepped["value"])
+
+
+def snapped():
+    """A rejected write whose snapped value cannot be the original: Algorithm 0, asked for 5.4."""
+    state = live()
+    target, baseline = track(state, DEVICE), shape(state)
+    param = next(p for p in target["devices"][0]["parameters"] if p["name"] == "Algorithm")
+    expect("Algorithm starts at 0 and is stepped", param["value"] == 0.0 and param["is_quantized"], parameter=param)
+    value = lambda s: track(s, DEVICE)["devices"][0]["parameters"][param["index"]]["value"]
+    plan = lambda v: production.create_device_parameter_plan({"changes": [
+        {"track_id": target["id"], "device_index": 0, "parameter_index": param["index"], "value": v}]})
+    job, state = run_job(execute(plan(5.0)), "a legal step is held, so the parameter does move")
+    expect("Live holds 5", value(state) == 5.0, observed=value(state))
+    _undo, state = roll_back(job, 1, baseline)
+    job, state = run_job(execute(plan(5.4)), "Live cannot hold 5.4: job Failed, Algorithm back at 0", status="Failed")
+    expect("restored to 0 with nothing left to roll back", value(state) == 0.0 and shape(state) == baseline
+           and job["execution"]["before"] == [] and "attempt" not in job["execution"], requested=5.4, observed=value(state))
+
+
+def role_tracks():
+    accepted([{"type": "create_midi_track", "name": n} for n in (KICK, BASS, OTHER)]
+             + [clip(KICK, "Four", [36] * 16), clip(BASS, "Root", [36, 39, 43, 36], step=4.0), clip(OTHER, "Untouched", [90, 91])],
+             "two role-named tracks and one unrelated track, one four-bar clip each")
+
+
+def arrangement():
+    state = steady(live())
+    expect("fixture tracks hold one Session clip and nothing in the Arrangement", state["production"]["arrangement_end"] == 0.0
+           and all(len(track(state, n)["session_clips"]) == 1 for n in (KICK, BASS, OTHER)))
+
+    def place(names, intent):
+        return production.create_session_to_arrangement_plan({"intent": intent, "sources": [
+            {"track_id": track(live(), n)["id"], "source_scene_index": 0, "destination_beat": 0} for n in names]})
+
+    def placed(s, name):
+        return [(c["start_beat"], c["end_beat"], c["fingerprint"]) for c in track(s, name)["arrangement_clips"]]
+
+    _job, state = run_job(execute(place([OTHER], "Unrelated clip")), "one clip at beat 0 on the unrelated track")
+    unrelated, baseline = placed(state, OTHER), shape(state)
+    expect("unrelated clip placed at 0-16", [c[:2] for c in unrelated] == [(0.0, 16.0)])
+    job, state = run_job(execute(place([KICK, BASS], "Session sources")), "Kick and Bass at beat 0")
+    expect("both copies match their Session source", all(placed(state, n) == [(0.0, 16.0, track(state, n)["session_clips"][0]["fingerprint"])] for n in (KICK, BASS)))
+    _undo, state = roll_back(job, 2, baseline)
+    _job, state = run_job(execute(place([KICK, BASS], "Session sources again")), "Kick and Bass at beat 0 again")
+    baseline = shape(state)
+    sources = {n: placed(state, n) for n in (KICK, BASS)}
+    plan = production.create_scaffold_plan({"genre": "House", "roles": {track(state, KICK)["id"]: "Kick", track(state, BASS)["id"]: "Bass"}})
+    copies = plan["actions"][0]["copies"]
+    log("preview", copies=len(copies), start_bar=plan["start_bar"], actual_end_bar=plan["actual_end_bar"], phrase_bars=plan["phrase_bars"],
+        action=plan["actions"][0]["type"], coverage=[[c["section"], c["track_name"], c["destination_bar"], c["placed_bars"]] for c in plan["source_coverage"]])
+    expect("preview uses only the two chosen tracks", {c["source_track_id"] for c in copies} == {track(state, KICK)["id"], track(state, BASS)["id"]})
+    job, state = run_job(execute(plan), "exactly the %d previewed copies at the previewed beats" % len(copies))
+    want = sorted((c["source_track_id"], c["destination_beat"], c["source_fingerprint"]) for c in copies)
+    got = sorted((t["id"], c["start_beat"], c["fingerprint"]) for t in tracks(state) for c in t["arrangement_clips"] if c["start_beat"] > 0)
+    expect("placement equals preview", want == got, previewed=len(want), observed=len(got))
+    _undo, state = roll_back(job, len(copies), baseline)
+    expect("sources and unrelated clip survive", placed(state, OTHER) == unrelated and all(placed(state, n) == sources[n] for n in (KICK, BASS)))
+
+
+def lab():
+    state = live()
+    before = copy.deepcopy(state)
+    synth = track(state, DEVICE)
+    doc = composition.default_document()
+    ref = {"id": synth["id"], "name": synth["name"], "session_id": state["session_id"]}
+    base = doc["sections"][0]
+    doc.update(title="Step 1 Live check", bpm=120, target_seconds=20)
+    doc["assignments"]["motif"] = ref
+    doc["sections"] = [dict(copy.deepcopy(base), id="four", name="Four", metre=[4, 4], grouping=[2, 2], bars=2, active_parts=["motif"], motif_transform="original"),
+                       dict(copy.deepcopy(base), id="seven", name="Seven", metre=[7, 8], grouping=[2, 2, 3], bars=2, active_parts=["motif"], motif_transform="displace")]
+    base_revision = composition_service.get_revision()["revision"]
+    saved = composition_service.save({"base_revision": base_revision, "composition": doc})
+    # lock the first part, then confirm an edit to it is refused
+    locked = copy.deepcopy(saved["composition"])
+    locked["sections"][0]["parts"]["motif"]["locked"] = True
+    saved = composition_service.save({"base_revision": saved["revision"], "composition": locked})
+    edited = copy.deepcopy(saved["composition"])
+    edited["sections"][0]["parts"]["motif"]["notes"][0]["velocity"] = 1
+    try:
+        composition_service.save({"base_revision": saved["revision"], "composition": edited})
+        refused_edit = ""
+    except ValueError as exc:
+        refused_edit = str(exc)
+    expect("locked part refuses an edit", "Unlock" in refused_edit, message=refused_edit)
+    compiled = composition_service.compile_revision({"revision": saved["revision"]})
+    log("compile", revision=saved["revision"], sections=compiled["sections"], total_beats=compiled["total_beats"])
+    job, state = run_job(lambda: composition_service.apply({"revision": saved["revision"], "working_copy_confirmed": True}),
+                         "two clips after existing material, 4/4 then 7/8, notes equal the compiled score, existing material and synth unchanged")
+    start, execution = job["start_beat"], job["execution"]
+    expect("clip timing and metre equal the compile preview",
+           [(c["start_beat"], c["end_beat"], c["metre"]) for c in execution["clips"]]
+           == [(start + s["start_beat"], start + s["start_beat"] + s["length_beats"], s["metre"]) for s in compiled["sections"]], clips=execution["clips"])
+    clip_notes = lambda ns: sorted((int(n["pitch"]), round(n["start"], 4), round(n["duration"], 4), round(n["velocity"]), bool(n.get("mute", False))) for n in ns)
+    for i, section in enumerate(saved["composition"]["sections"]):
+        score, seen = clip_notes(section["parts"]["motif"]["notes"]), clip_notes(notes(state, DEVICE, before["scene_count"] + i))
+        expect("Live notes equal the saved score: %s" % section["name"], score == seen, notes=len(score), observed=len(seen))
+    old = {t["id"]: t for t in tracks(before)}
+    expect("instruments, mixers, existing clips and tempo unchanged", state["tempo"] == before["tempo"] and [t["id"] for t in tracks(state)] == list(old) and all(
+        t["devices"] == old[t["id"]]["devices"] and t["mixer"] == old[t["id"]]["mixer"]
+        and all(c in t["arrangement_clips"] for c in old[t["id"]]["arrangement_clips"])
+        and all(c in t["session_clips"] for c in old[t["id"]]["session_clips"]) for t in tracks(state)))
+    log("not_run", markers=job["markers"], reason="Metre markers are inserted and checked in Live's UI")
+
+
+STAGES = {f.__name__: f for f in (insertion, collision, duplicate, occupied, device, parameters, snapped, role_tracks, arrangement, lab)}
+
+
+def main():
+    global ARGS
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--set", required=True)
+    parser.add_argument("--session", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("stage", choices=list(STAGES))
+    ARGS = parser.parse_args()
+    out = Path(ARGS.out).resolve()
+    ledger = out / "stages.json"
+    out.mkdir(parents=True, exist_ok=True)
+    done = json.loads(ledger.read_text()) if ledger.exists() else {}
+    if ARGS.stage in done:
+        raise SystemExit("Stage already attempted (%s); not repeating it" % done[ARGS.stage])
+    production.ROOT, composition_service.ROOT = out / "production", out / "compositions"
+    done[ARGS.stage] = "started"
+    ledger.write_text(json.dumps(done))
+    try:
+        STAGES[ARGS.stage]()
+        done[ARGS.stage] = "passed"
+    except Exception as exc:
+        done[ARGS.stage] = "stopped"
+        log("STOPPED", error="%s: %s" % (type(exc).__name__, exc))
+        raise SystemExit(1)
+    finally:
+        ledger.write_text(json.dumps(done))
+
+
+if __name__ == "__main__":
+    main()
