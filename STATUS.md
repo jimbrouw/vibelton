@@ -9,14 +9,24 @@
 - Recorded the [four failing safety cases and passing regressions](docs/step-1-counterexamples.md). The fixes defer mutes, journal parameter writes, reject unsupported commands and refuse chat overwrites. Updated README coverage of devices, samples, audio and Live evidence.
 - Backed up the installed Vibelton folder, replaced only the two previewed Python files and verified all four sources. Live 12.3.2 connected with the new version. See the [installation and verification record](docs/step-1-live.md).
 
+- Resumed Live verification in the disposable copy only. Unsupported insertion, duplicate collision, occupied clip, parameter rollback, arrangement rollback and Composition Lab passed on bridge readback. See the [results and limits](docs/step-1-live.md#results-after-resuming). All 503 tests pass.
+
 ## In progress
 
-- Step 1 is at the real-Live verification gate. The automated results are separate from Live readback.
+- Nothing is running. The open Live session holds unsaved test tracks.
 
 ## Blocked or awaiting a decision
 
-- Stopped at CE-05 when the disposable copy received an unexpected track name during setup. The saved copy is unchanged since creation. No bridge commands ran. Paused the 17:00 UTC retry. Arrangement and rollback, Composition Lab and all three Live safety probes remain open.
-- Stop after Step 1 for review. Read-only MCP comes next. MCP writes require separate approval and real Live evidence of native single undo.
+- **Jim, in Live:** confirm the track activators. `1-MIDI` on, `Step1 Dup` off, `Step1 Dup Copy` on. The bridge does not export mute. Then close the Set without saving.
+- **Jim, decision:** CE-06. A failed arrangement job can still log `command_complete`. Fixing it needs another Remote Script install and Live check. It must be fixed before MCP relies on events.
+- Next after Step 1 review: read-only MCP. MCP writes need separate approval and real-Live proof of native single undo.
+- The 17:00 UTC scheduled retry stays paused. It is no longer needed.
+- Keep the script backup at `~/.vibelton/bridge-backups/20261222T154734Z/Vibelton` until Jim says delete.
+
+## Handover notes
+
+- `fix/popout-button` holds 35 working-tree entries that predate this work. Commit by explicit path. `vibelton/server.py` imports untracked `taste` and `als_corpus`, so do not commit it alone.
+- Port 8765 belongs to another app. `.env.local` can hold an API key and the server loads it, so chat may make a paid call. The Live driver avoids both.
 
 ## Decisions
 

@@ -138,7 +138,8 @@ Tests cover planning, theory, local APIs, samples, analysis, Composition Lab, Pr
 ## Known Limits
 
 - Mix and device undo notices can appear before Live confirms rollback. Check the actual job and the values in Live.
-- [Unverified] Stock-instrument loading depends on Ableton's browser search API and local library contents.
+- Stock-instrument loading depends on Ableton's browser search API and local library contents. One real-Live check loaded Operator on the intended track only. Other instruments are unverified.
+- A failed arrangement job can still log `command_complete`. Trust the job status, not the event log.
 - Unsupported device insertion fails the command before dispatch. The bridge reports an error with the command ID.
 - Arrangement copy requires `duplicate_clip_to_arrangement` on the target track. See the dated results below.
 - [Unverified] Listening-panel results have not been collected yet.

@@ -26,6 +26,10 @@ These results use in-memory Live objects and isolated queues. The [Live run](ste
 
 **Green** — `193aebb` refuses the overwrite. Tests check clip identity, name, length and notes. An empty slot is writable. Finisher can replace the exact inherited clip on a verified fresh duplicate once, within that command. The permission cannot be reused for a later write.
 
+## CE-06 · A failed job can still log completion
+
+**Open** — Found on 22 December after the four fixes. A Production handler that reports failure through its callback returns normally, so the command logs `command_complete` while the execution file says `Failed`. Reproduced with a failing Session-to-Arrangement handler. See [scope and consequences](step-1-live.md#ce-06--a-failed-job-can-still-log-completion). No regression test is committed yet, because it would fail.
+
 ## Reproduction and totals
 
 The first command ran 11 tests at `3e565b9` with 23 failing subtests across eight methods. Three controls passed. The additional missing-original case failed with `ValueError not raised` at `121a140`. At `58d4ea4` the first two commands cover 23 passing tests including the new cases.

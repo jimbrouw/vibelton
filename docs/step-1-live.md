@@ -1,6 +1,6 @@
 # Live 12.3.2 verification · 22 December 2026
 
-**Stopped during fixture setup.** The updated bridge connected. No verification command was sent to Live. See [automated counterexamples](step-1-counterexamples.md) for the separate fake-host evidence.
+**Resumed and run in the disposable copy only.** Every check the bridge can read back passed. Track mute, metre markers and anything visible in Live are still open, because this run had no screen access. See [results](#results-after-resuming), the [raw evidence](step-1-live-evidence.jsonl) and the separate [fake-host counterexamples](step-1-counterexamples.md).
 
 ## Remote Script
 
@@ -25,14 +25,42 @@ The planned duplicate-name collision needed track 2 to be called `1-MIDI Copy`. 
 
 I stopped without saving the rename, undoing it or retrying. The local queue contained zero commands since backup and only ready and debug events. No Production or Composition preview had run. The 17:00 UTC scheduled run was paused before its first execution. On resumption, avoid paste for track names and compare the label against the intended value in the UI and bridge before any command.
 
-## Outstanding Live evidence
+## Results after resuming
 
-| Check | Required observation | Result |
+Jim approved resuming in the disposable copy with a verified label and no pasting. Session `96f6952d` was still open on the same Set. [The driver](../scripts/live_step1_probe.py) checked the exact Set path, session and heartbeat before each write, logged the expected result first, and stopped at the first mismatch. The bridge created every label and the exported state confirmed it. The keyboard and clipboard were not used. The track with the unexpected name was left alone.
+
+Commands went through the bridge queue and the Production and Composition services. The server and chat planner were not run, so there was no cloud call. Plans, jobs and revisions went to `output/step1/live`.
+
+| Check | Observed in Live 12.3.2 | Result |
 | --- | --- | --- |
-| Failed duplication | Command-specific error, no completion, source still enabled and adjacent track unchanged | Not run |
-| Device parameter rollback | Original, requested and observed values, inverse preview and restored value. Distinguish ordinary rollback from an actual failed write. | Not run |
-| Unsupported insertion | Command-specific error with no completion or chain change | Not run |
-| Arrangement and rollback | Preview and placement agree, rollback removes only the recorded additions and preserves the sources | Not run |
-| Composition Lab | Revision and compile preview agree with clip, note and timing readback. Check existing instruments and metre separately. | Not run |
+| Unsupported insertion | `set_tempo 133` then `add_device`. Error with the command ID, no completion, tempo still 120, no device added. | Pass |
+| Failed duplication | Mute then duplicate `1-MIDI` with `1-MIDI Copy` already present. Error with the command ID, no completion, exported state identical. | Pass, **mute not observed** |
+| Successful duplication | Copy directly after its source, only the inherited clip replaced, source clip unchanged. | Pass, **mute not observed** |
+| Occupied clip | Chat-style write refused with the command ID, state identical. | Pass |
+| Parameter write and rollback | Operator Volume 0.39999979734420776 to 0.25. Dry run listed one value. Rollback restored the original exactly. | Pass |
+| Write Live will not hold | Algorithm held 5 when asked for 5. Asked for 5.4, readback disagreed, the job was `Failed` and the value was back at 0. | Pass |
+| Partial batch | Volume to 0.25, then Device On to 0.4. `Partial failure`, one recorded change, Device On still 1. Rollback restored the exact state. | Pass |
+| Arrangement and rollback | House scaffold previewed 56 copies from bar 17. The same 56 were read back. Rollback removed 56 of 56 and restored the exact state. Sources and an unrelated clip survived. | Pass |
+| Composition Lab | One role, 4/4 then 7/8. Timing and metre matched the compile, and all 14 notes matched the saved score. Existing clips, devices and mixers were unchanged. A locked part refused an edit. | Pass, status `Applied` |
 
-No native single-undo, audio quality or MCP execution claim follows from this run.
+"Exact state" means everything the bridge exports, apart from the song-length flag that Production already excludes.
+
+### Refused stale plan
+
+The first arrangement attempt stopped with `Live project state changed` and wrote nothing. Live had filled in the routing label on two new tracks a moment after creating them, so the plan was out of date. The driver now waits for the state to settle. A client that creates tracks and plans at once will be refused the same way and needs a fresh snapshot.
+
+### CE-06 · A failed job can still log completion
+
+Open, reproduced on fakes only. Several Production handlers (Session scenes, drum split, Session-to-Arrangement, Arrangement copies, locator probe and templates) report failure through a callback and return normally. The execution file then says `Failed` or `Partial failure`, and the command still logs `command_complete`. The parameter and Composition paths raise and are not affected.
+
+Nothing in the app reads that event today. Read results from the execution file, as `job_status` does. Fix this before any MCP tool relies on events. The fix changes the Remote Script, so it needs another install and Live check.
+
+## Still open
+
+- **Mute.** The bridge does not export it. In Live, `1-MIDI` should be on, `Step1 Dup` off and `Step1 Dup Copy` on. Until someone looks, the mute half of CE-01 rests on fake-host tests.
+- **Duplicate throwing or doing nothing inside Live.** Only the name collision was exercised. The other paths rest on fakes.
+- **A value Live refuses to restore.** Every restore worked here. The refusal path rests on fakes.
+- **Metre markers and visible placement.** Both need Live's UI. Markers were not inserted, so Composition stays at `Applied`, not `Verified`.
+- **Audio, listening and native single undo.** Not tested.
+
+The Set was not saved. Its file still has SHA-256 `18b41b4fb8f4`. Close it without saving after the mute check, because the open session still holds the clipboard text as a track name.
