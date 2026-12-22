@@ -164,6 +164,31 @@ class ProductionServiceTests(unittest.TestCase):
             self.assertEqual('Applied', production.job_status(undo['id'])['status'])
             self.assertEqual(.1, param.value)
 
+    def test_partial_mixer_rollback_does_not_touch_unattempted_fields(self) -> None:
+        plan = production.create_plan({
+            'intent': 'Partial mixer write', 'snapshot_name': 'Before mixer write',
+            'actions': [dict(type='set_track_mixer', target_track_id='bass-id',
+                             values={'volume': .4, 'pan': .2})],
+        })
+        job = production.execute({'plan_id': plan['id'], 'working_copy_confirmed': True})
+        path = self.root / 'queue' / 'production-executions' / (job['id'] + '.json')
+        self.state['production']['revision'] = 'after'
+        self.state['production']['tracks'][0]['mixer']['volume'] = .41
+        payload = {'job_id': job['id'], 'working_copy_confirmed': True}
+        for track in ('different', 'bass-id'):
+            production._write(path, {
+                'status': 'Partial failure', 'post_revision': 'after', 'completed_actions': 0,
+                'before': [{'target_track_id': track, 'values': {'volume': .6}}],
+                'after': [{'target_track_id': track, 'values': {'volume': .41}}],
+            })
+            if track == 'different':
+                with self.assertRaisesRegex(ValueError, 'snapshot'):
+                    production.rollback(payload)
+                self.assertEqual(1, len(self.enqueued))
+            else:
+                production.rollback(payload)
+                self.assertEqual({'volume': .6}, self.enqueued[1]['actions'][0]['actions'][0]['values'])
+
     def test_dry_run_rollback_of_a_mixer_job_queues_nothing(self) -> None:
         plan = self.make_plan()
         job = production.execute({'plan_id': plan['id'], 'working_copy_confirmed': True})

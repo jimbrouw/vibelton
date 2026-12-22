@@ -1302,6 +1302,102 @@ class CompositionBridge:
             failed(exc)
         return True
 
+    def _production_write_parameters(self, kind, payload, index, result, persist):
+        if kind == 'device_parameter':
+            track, dev_idx, param_idx, param, value = payload
+            target = {'type': 'set_device_parameter', 'target_track_id': self._composition_track_id(track),
+                      'device_index': dev_idx, 'parameter_index': param_idx}
+            groups = {'value': [('value', param, value)]}
+            label = 'device parameter'
+        else:
+            track, values = payload
+            target = {'target_track_id': self._composition_track_id(track)}
+            mixer = track.mixer_device
+            sends = list(mixer.sends) if any(key.startswith('send') for key in values) else []
+            groups = {}
+            for key, attribute in (('volume', 'volume'), ('pan', 'panning')):
+                if key in values:
+                    groups[key] = [(key, getattr(mixer, attribute), values[key])]
+            for send_index, key in enumerate(('send_0', 'send_1')):
+                if key in values:
+                    groups[key] = [(send_index, sends[send_index], values[key])]
+            if 'sends' in values:
+                groups['sends'] = [(i, sends[i], value) for i, value in enumerate(values['sends'])]
+            label = 'mixer'
+
+        def read(parameter):
+            value = float(parameter.value)
+            if not math.isfinite(value):
+                raise RuntimeError('Production %s returned a non-finite value' % label)
+            return value
+
+        def record(keys, values):
+            fields = {key: [values[field] for field, _param, _value in groups[key]] for key in keys}
+            if kind == 'device_parameter':
+                return dict(target, value=fields['value'][0])
+            return dict(target, values={key: readings if key == 'sends' else readings[0]
+                                        for key, readings in fields.items()})
+
+        parameters = {field: param for group in groups.values() for field, param, _value in group}
+        original = {field: read(param) for field, param in parameters.items()}
+        result['attempt'] = {'action_index': index, 'before': record(groups, original)}
+        persist()
+
+        attempted = {}
+        try:
+            for group in groups.values():
+                for field, param, value in group:
+                    # A setter can change Live and then raise.
+                    attempted[field] = param
+                    param.value = value
+            observed = {field: read(param) for field, param in parameters.items()}
+            # Live may quantize a requested value by a few ULPs.
+            if any(abs(observed[field] - value) > 0.000001
+                   for group in groups.values() for field, _param, value in group):
+                raise RuntimeError('Production %s readback did not match' % label)
+        except Exception:
+            restore_errors, unverified_fields = {}, {}
+
+            def field_name(field):
+                return 'send_%d' % field if isinstance(field, int) else field
+
+            for field, param in reversed(tuple(attempted.items())):
+                try:
+                    param.value = original[field]
+                except Exception as exc:
+                    restore_errors[field_name(field)] = str(exc)
+            observed = {}
+            unresolved = {}
+            for field, param in parameters.items():
+                try:
+                    observed[field] = read(param)
+                except Exception:
+                    unresolved[field] = param
+            # Recheck unreadable fields once before recording the residuals.
+            for field, param in unresolved.items():
+                try:
+                    observed[field] = read(param)
+                except Exception as exc:
+                    observed[field] = None
+                    unverified_fields[field_name(field)] = str(exc)
+            # Restoration targets an observed value, so even a small drift is a residual.
+            residual = {field for field, value in observed.items() if value is not None and value != original[field]}
+            keys = [key for key, group in groups.items() if any(field in residual for field, _param, _value in group)]
+            if keys:
+                result['before'].append(record(keys, original))
+                result['after'].append(record(keys, observed))
+            if restore_errors:
+                result['restore_errors'] = restore_errors
+            if unverified_fields:
+                result['unverified_fields'] = unverified_fields
+            else:
+                del result['attempt']
+            raise
+
+        result['before'].append(record(groups, original))
+        result['after'].append(record(groups, observed))
+        del result['attempt']
+
     def _production_apply(self, action):
         job_id = str(uuid.UUID(action['job_id']))
         directory = os.path.join(os.path.expanduser('~'), '.vibelton', 'production-executions')
@@ -1319,6 +1415,7 @@ class CompositionBridge:
 
         persist()
         mutated = False
+        parameter_batch = False
         try:
             prepared = self._production_preflight(action)
             before, after = [], []
@@ -1452,64 +1549,9 @@ class CompositionBridge:
                     result['completed_actions'] += 1
                     persist()
                     continue
-                if kind == 'device_parameter':
-                    track, dev_idx, param_idx, param, target_val = payload
-                    tid = self._composition_track_id(track)
-                    orig_val = float(param.value)
-                    before.append({'type': 'set_device_parameter', 'target_track_id': tid,
-                                   'device_index': dev_idx, 'parameter_index': param_idx, 'value': orig_val})
-                    param.value = target_val
-                    obs_val = float(param.value)
-                    if abs(obs_val - target_val) > 0.000001:
-                        raise RuntimeError('Production device parameter readback did not match')
-                    after.append({'type': 'set_device_parameter', 'target_track_id': tid,
-                                  'device_index': dev_idx, 'parameter_index': param_idx, 'value': obs_val})
-                    mutated = True
-                    result['action_index'] = index
-                    result['completed_actions'] += 1
-                    persist()
-                    continue
-                track, values = payload
-                mixer = track.mixer_device
-                sends_list = list(getattr(mixer, 'sends', ()) or ())
-
-                def _read_mixer_key(k):
-                    if k == 'volume':
-                        return float(mixer.volume.value)
-                    if k == 'pan':
-                        return float(mixer.panning.value)
-                    if k == 'send_0':
-                        return float(sends_list[0].value)
-                    if k == 'send_1':
-                        return float(sends_list[1].value)
-                    if k == 'sends':
-                        return [float(sends_list[i].value) for i in range(len(values['sends']))]
-                    raise RuntimeError('Unsupported mixer key')
-
-                original = {key: _read_mixer_key(key) for key in values}
-                before.append({'target_track_id': self._composition_track_id(track), 'values': original})
-                if 'volume' in values:
-                    mixer.volume.value = values['volume']
-                if 'pan' in values:
-                    mixer.panning.value = values['pan']
-                if 'send_0' in values:
-                    sends_list[0].value = values['send_0']
-                if 'send_1' in values:
-                    sends_list[1].value = values['send_1']
-                if 'sends' in values:
-                    for s_idx, s_val in enumerate(values['sends']):
-                        sends_list[s_idx].value = s_val
-                observed = {key: _read_mixer_key(key) for key in values}
-                # Live parameters are represented as floating point values and
-                # may quantize a requested value by a few ULPs.  Treat this as
-                # successful readback while still rejecting a material mismatch.
-                for key in values:
-                    if key == 'sends':
-                        if any(abs(observed['sends'][i] - values['sends'][i]) > 0.000001 for i in range(len(values['sends']))):
-                            raise RuntimeError('Production mixer readback did not match')
-                    elif abs(observed[key] - values[key]) > 0.000001:
-                        raise RuntimeError('Production mixer readback did not match')
-                after.append({'target_track_id': self._composition_track_id(track), 'values': observed})
+                parameter_batch = True
+                result.update(before=before, after=after)
+                self._production_write_parameters(kind, payload, index, result, persist)
                 mutated = True
                 result['action_index'] = index
                 result['completed_actions'] += 1
@@ -1519,7 +1561,13 @@ class CompositionBridge:
             persist()
             self._log('production_applied', 'Production actions applied and read back', {'job_id': job_id})
         except Exception as exc:
-            result.update(status='Partial failure' if mutated else 'Failed', error=str(exc), finished_at=time.time())
+            partial = mutated or result.get('before') or result.get('unverified_fields')
+            result.update(status='Partial failure' if partial else 'Failed', error=str(exc), finished_at=time.time())
+            if parameter_batch:
+                try:
+                    result['post_revision'] = self._production_state()['revision']
+                except Exception as state_exc:
+                    result['post_revision_error'] = str(state_exc)
             persist()
             raise
 

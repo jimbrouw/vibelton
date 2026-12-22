@@ -68,6 +68,20 @@ class FaultyWriteParameter:
             self._value = value
 
 
+class FaultyReadbackParameter(FaultyWriteParameter):
+    def __init__(self, readback, *, can_restore: bool) -> None:
+        super().__init__(raises_after_write=False, can_restore=can_restore)
+        self.readback = readback
+
+    @FaultyWriteParameter.value.getter
+    def value(self) -> float:
+        if self._value == 0.8:
+            if isinstance(self.readback, Exception):
+                raise self.readback
+            return self.readback
+        return self._value
+
+
 class Song:
     def __init__(self) -> None:
         self.tracks = [Track()]
@@ -614,6 +628,128 @@ class ProductionBridgeTests(unittest.TestCase):
                     self.assertEqual([before], execution['before'])
                     self.assertEqual([after], execution['after'])
                     self.assertEqual(self.bridge._production_state()['revision'], execution['post_revision'])
+
+    def test_transient_restore_readback_failure_records_residual_for_rollback(self) -> None:
+        class TransientReadbackParameter(FaultyWriteParameter):
+            failed_readback = False
+
+            @FaultyWriteParameter.value.getter
+            def value(self) -> float:
+                if len(self.writes) == 2 and not self.failed_readback:
+                    self.failed_readback = True
+                    raise RuntimeError('Host restore readback raised once')
+                return self._value
+
+        parameter = TransientReadbackParameter(raises_after_write=True, can_restore=False)
+        failed_action = self.prepare_faulty_write('device', parameter)
+        job = self.action(self.bridge._production_state()['revision'], 0.82)
+        job['actions'] = [failed_action]
+
+        with self.assertRaisesRegex(RuntimeError, 'Host setter raised after changing the value'):
+            self.bridge._production_apply(job)
+
+        execution = self.result(job)
+        self.assertTrue(parameter.failed_readback)
+        self.assertEqual(0.8, parameter.value)
+        self.assertEqual('Partial failure', execution['status'])
+        self.assertEqual(0, execution['completed_actions'])
+        self.assertEqual([0.82, 0.1], parameter.writes)
+        self.assertEqual(self.bridge._production_state()['revision'], execution['post_revision'])
+        self.assertEqual([dict(failed_action, value=0.1)], execution['before'])
+        self.assertEqual([dict(failed_action, value=0.8)], execution['after'])
+        self.assertNotIn('unverified_fields', execution)
+        self.assertNotIn('attempt', execution)
+
+    def test_multi_field_mixer_failure_restores_attempted_fields_and_records_residual_send(self) -> None:
+        mixer = self.song.tracks[0].mixer_device
+        test = self
+
+        class JournalCheckingSend(FaultyWriteParameter):
+            @FaultyWriteParameter.value.setter
+            def value(self, value: float) -> None:
+                if value == 0.82:
+                    execution = test.result(job)
+                    test.assertEqual([prior_before], execution['before'])
+                    test.assertEqual([prior_after], execution['after'])
+                    test.assertEqual({'action_index': 1, 'before': {
+                        'target_track_id': test.track_id,
+                        'values': {'volume': 0.45, 'pan': 0.0, 'sends': [0.3, 0.1, 0.1]},
+                    }}, execution['attempt'])
+                    FaultyWriteParameter.value.fset(self, value)
+                else:
+                    raise RuntimeError('Host send restore raised')
+
+        first_send = NS(value=0.3)
+        failing_send = JournalCheckingSend(raises_after_write=True, can_restore=False)
+        untouched_send = FaultyWriteParameter(raises_after_write=True, can_restore=True)
+        mixer.sends = [first_send, failing_send, untouched_send]
+        job = self.action(self.bridge._production_state()['revision'], 0.3)
+        job['actions'] = [
+            {'type': 'set_track_mixer', 'target_track_id': self.track_id, 'values': {'volume': 0.45}},
+            {'type': 'set_track_mixer', 'target_track_id': self.track_id,
+             'values': {'volume': 0.55, 'pan': 0.3, 'sends': [0.4, 0.82, 0.9]}},
+        ]
+        prior_before = {'target_track_id': self.track_id, 'values': {'volume': 0.6}}
+        prior_after = {'target_track_id': self.track_id, 'values': {'volume': 0.45}}
+
+        with self.assertRaisesRegex(RuntimeError, 'Host setter raised after changing the value'):
+            self.bridge._production_apply(job)
+
+        execution = self.result(job)
+        self.assertEqual('Partial failure', execution['status'])
+        self.assertEqual(1, execution['completed_actions'])
+        self.assertEqual(0.45, mixer.volume.value)
+        self.assertEqual(0.0, mixer.panning.value)
+        self.assertEqual([0.3, 0.8, 0.1], [send.value for send in mixer.sends])
+        self.assertEqual([], untouched_send.writes)
+        self.assertEqual({'send_1': 'Host send restore raised'}, execution['restore_errors'])
+        self.assertEqual([prior_before, {'target_track_id': self.track_id, 'values': {'sends': [0.3, 0.1, 0.1]}}],
+                         execution['before'])
+        self.assertEqual([prior_after, {'target_track_id': self.track_id, 'values': {'sends': [0.3, 0.8, 0.1]}}],
+                         execution['after'])
+        self.assertEqual(self.bridge._production_state()['revision'], execution['post_revision'])
+
+    def test_readback_exception_restores_the_action(self) -> None:
+        parameter = FaultyReadbackParameter(RuntimeError('Host getter raised'), can_restore=True)
+        failed_action = self.prepare_faulty_write('device', parameter)
+        original_revision = self.bridge._production_state()['revision']
+        job = self.action(original_revision, 0.82)
+        job['actions'] = [failed_action]
+
+        with self.assertRaisesRegex(RuntimeError, 'Host getter raised'):
+            self.bridge._production_apply(job)
+
+        execution = self.result(job)
+        self.assertEqual('Failed', execution['status'])
+        self.assertEqual('Host getter raised', execution['error'])
+        self.assertEqual(0, execution['completed_actions'])
+        self.assertEqual([], execution['before'])
+        self.assertEqual([], execution['after'])
+        self.assertEqual([0.82, 0.1], parameter.writes)
+        self.assertEqual(original_revision, execution['post_revision'])
+
+    def test_non_finite_readback_remains_partial_when_post_state_is_unavailable(self) -> None:
+        for value in (float('nan'), float('inf'), float('-inf')):
+            with self.subTest(value=value):
+                parameter = FaultyReadbackParameter(value, can_restore=False)
+                failed_action = self.prepare_faulty_write('pan', parameter)
+                job = self.action(self.bridge._production_state()['revision'], 0.82)
+                job['actions'] = [failed_action]
+
+                with self.assertRaisesRegex(RuntimeError, 'Production mixer returned a non-finite value'):
+                    self.bridge._production_apply(job)
+
+                execution = self.result(job)
+                self.assertEqual('Partial failure', execution['status'])
+                self.assertEqual('Production mixer returned a non-finite value', execution['error'])
+                self.assertEqual(0, execution['completed_actions'])
+                self.assertEqual([], execution['before'])
+                self.assertEqual([], execution['after'])
+                self.assertEqual([0.82, 0.1], parameter.writes)
+                self.assertEqual({'pan': execution['error']}, execution['unverified_fields'])
+                self.assertEqual({'pan': 0.1}, execution['attempt']['before']['values'])
+                self.assertIn('post_revision_error', execution)
+                self.assertNotIn('post_revision', execution)
 
     def test_session_to_arrangement_copies_and_recorded_rollback_fixture(self) -> None:
         self.song = SessionSong()

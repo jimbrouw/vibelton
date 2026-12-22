@@ -343,16 +343,14 @@ def _validate_action(action: Any, tracks: dict[str, dict[str, Any]]) -> dict[str
             raise ValueError("Invalid device_index for set_device_parameter")
         device = devices[dev_idx] if isinstance(devices[dev_idx], dict) else {}
         params = device.get("parameters")
-        p_min, p_max = 0.0, 1.0
-        if isinstance(params, list) and params:
-            if type(param_idx) is not int or not 0 <= param_idx < len(params):
-                raise ValueError("Invalid parameter_index for set_device_parameter")
-            p_spec = params[param_idx] if isinstance(params[param_idx], dict) else {}
-            p_min = float(p_spec.get("min", 0.0))
-            p_max = float(p_spec.get("max", 1.0))
-        else:
-            if type(param_idx) is not int or not 0 <= param_idx < 64:
-                raise ValueError("Invalid parameter_index for set_device_parameter")
+        if not isinstance(params, list) or type(param_idx) is not int or not 0 <= param_idx < len(params):
+            raise ValueError("Invalid parameter_index for set_device_parameter")
+        p_spec = params[param_idx]
+        if not isinstance(p_spec, dict) or p_spec.get("index", param_idx) != param_idx or "value" not in p_spec:
+            raise ValueError("Could not capture before_actions snapshot for device parameter")
+        p_min = float(p_spec.get("min", 0.0))
+        p_max = float(p_spec.get("max", 1.0))
+        _finite_number(p_spec["value"], "original parameter value", p_min, p_max)
         val = _finite_number(action.get("value"), "parameter value", p_min, p_max)
         return {
             "type": "set_device_parameter",
@@ -1439,14 +1437,12 @@ def _snapshot_for_plan(plan: dict[str, Any], production: dict[str, Any]) -> dict
             before.append({"template_rollback": True})
             continue
         if action["type"] == "set_device_parameter":
+            # Revalidate saved drafts, including those created by older versions.
+            action = _validate_action(action, tracks)
             track = tracks[action["target_track_id"]]
             dev_idx = action["device_index"]
             param_idx = action["parameter_index"]
-            dev = track["devices"][dev_idx] if isinstance(track.get("devices"), list) and dev_idx < len(track["devices"]) else {}
-            params = dev.get("parameters") if isinstance(dev, dict) else None
-            orig_val = 0.0
-            if isinstance(params, list) and param_idx < len(params) and isinstance(params[param_idx], dict):
-                orig_val = float(params[param_idx].get("value", 0.0))
+            orig_val = float(track["devices"][dev_idx]["parameters"][param_idx]["value"])
             inv = {
                 "type": "set_device_parameter",
                 "target_track_id": action["target_track_id"],
@@ -1802,6 +1798,26 @@ def rollback(payload: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError("Live project state changed after this job; rollback is no longer safe")
         rollback_report = None
         inverse_actions = copy.deepcopy(snapshot["inverse_actions"])
+        if original["status"] == "Partial failure" and all(
+            item["type"] in {"set_track_mixer", "set_device_parameter"} for item in inverse_actions
+        ):
+            # The bridge stops at the first failure. Its records include earlier
+            # writes and any residual change, excluding a fully restored attempt.
+            recorded = execution.get("before")
+            if not isinstance(recorded, list) or not 0 < len(recorded) <= len(inverse_actions):
+                raise ValueError("Cannot confirm which parameter changes need rollback")
+            inverse_actions = inverse_actions[:len(recorded)]
+            for inverse, entry in zip(inverse_actions, recorded):
+                if entry.get("target_track_id") != inverse["target_track_id"]:
+                    raise ValueError("Recorded rollback track does not match the snapshot")
+                if inverse["type"] == "set_device_parameter":
+                    if any(entry.get(k) != inverse[k] for k in ("type", "device_index", "parameter_index")):
+                        raise ValueError("Recorded parameter does not match the snapshot")
+                else:
+                    keys = entry.get("values")
+                    if not isinstance(keys, dict) or not keys or not keys.keys() <= inverse["values"].keys():
+                        raise ValueError("Recorded mixer fields do not match the snapshot")
+                    inverse["values"] = {key: inverse["values"][key] for key in keys}
         # A copy batch can fail after a subset of its deterministic copies was
         # read back.  Its rollback may target only that recorded subset—never
         # a planned destination that was not actually created.
