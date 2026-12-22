@@ -18,7 +18,8 @@
 ## Blocked or awaiting a decision
 
 - **Jim, in Live:** confirm the track activators. `1-MIDI` on, `Step1 Dup` off, `Step1 Dup Copy` on. The bridge does not export mute. Then close the Set without saving.
-- **Jim, decision:** CE-06. A failed arrangement job can still log `command_complete`. Fixing it needs another Remote Script install and Live check. It must be fixed before MCP relies on events.
+- **Jim, decision:** CE-06. A failed arrangement job can still log `command_complete`, and the app's activity list shows it. Fixing it needs another Remote Script install and Live check. It must be fixed before MCP relies on events.
+- Before MCP writes: chat still queues without review, and Composition apply does not check the Set's filename.
 - Next after Step 1 review: read-only MCP. MCP writes need separate approval and real-Live proof of native single undo.
 - The 17:00 UTC scheduled retry stays paused. It is no longer needed.
 - Keep the script backup at `~/.vibelton/bridge-backups/20261222T154734Z/Vibelton` until Jim says delete.

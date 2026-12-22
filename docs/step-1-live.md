@@ -38,10 +38,10 @@ Commands went through the bridge queue and the Production and Composition servic
 | Successful duplication | Copy directly after its source, only the inherited clip replaced, source clip unchanged. | Pass, **mute not observed** |
 | Occupied clip | Chat-style write refused with the command ID, state identical. | Pass |
 | Parameter write and rollback | Operator Volume 0.39999979734420776 to 0.25. Dry run listed one value. Rollback restored the original exactly. | Pass |
-| Write Live will not hold | Algorithm held 5 when asked for 5. Asked for 5.4, readback disagreed, the job was `Failed` and the value was back at 0. | Pass |
+| Write Live will not hold | Algorithm held 5 when asked for 5. Asked for 5.4, readback disagreed, the job was `Failed` and the final value was 0, the original. The value in between is not recorded. | Pass, **restore inferred** |
 | Partial batch | Volume to 0.25, then Device On to 0.4. `Partial failure`, one recorded change, Device On still 1. Rollback restored the exact state. | Pass |
 | Arrangement and rollback | House scaffold previewed 56 copies from bar 17. The same 56 were read back. Rollback removed 56 of 56 and restored the exact state. Sources and an unrelated clip survived. | Pass |
-| Composition Lab | One role, 4/4 then 7/8. Timing and metre matched the compile, and all 14 notes matched the saved score. Existing clips, devices and mixers were unchanged. A locked part refused an edit. | Pass, status `Applied` |
+| Composition Lab | One role, 4/4 then 7/8. Timing and metre matched the compile, and all 14 notes matched the saved score on pitch, start, duration, velocity and mute. Probability and velocity deviation were sent but not read back. Existing clips, devices and mixers were unchanged. A locked part refused an edit. | Pass, status `Applied` |
 
 "Exact state" means everything the bridge exports, apart from the song-length flag that Production already excludes.
 
@@ -51,15 +51,16 @@ The first arrangement attempt stopped with `Live project state changed` and wrot
 
 ### CE-06 · A failed job can still log completion
 
-Open, reproduced on fakes only. Several Production handlers (Session scenes, drum split, Session-to-Arrangement, Arrangement copies, locator probe and templates) report failure through a callback and return normally. The execution file then says `Failed` or `Partial failure`, and the command still logs `command_complete`. The parameter and Composition paths raise and are not affected.
+Open, reproduced on fakes only. Several Production handlers (Session scenes, drum split, Session-to-Arrangement, Arrangement copies, locator probe and templates) report failure through a callback and return normally. The execution file then says `Failed` or `Partial failure`, and the command still logs `command_complete`. One handler was reproduced. The rest come from reading the code, as do the stock and VST instrument loaders, which log a load failure and then complete. The parameter and Composition paths raise and are not affected.
 
-Nothing in the app reads that event today. Read results from the execution file, as `job_status` does. Fix this before any MCP tool relies on events. The fix changes the Remote Script, so it needs another install and Live check.
+No code branches on that event, but the app's activity list shows it, so a failed job can appear there as “Executed 1 action(s)”. Read results from the execution file, as `job_status` does. Fix this before any MCP tool relies on events. The fix changes the Remote Script, so it needs another install and Live check.
 
 ## Still open
 
 - **Mute.** The bridge does not export it. In Live, `1-MIDI` should be on, `Step1 Dup` off and `Step1 Dup Copy` on. Until someone looks, the mute half of CE-01 rests on fake-host tests.
 - **Duplicate throwing or doing nothing inside Live.** Only the name collision was exercised. The other paths rest on fakes.
-- **A value Live refuses to restore.** Every restore worked here. The refusal path rests on fakes.
+- **Restoring after a rejected write.** Live may have moved the value and been restored, or ignored the request. The evidence cannot tell these apart. Changed-then-restored and refused restores rest on fakes.
+- **Fractional values on wide ranges.** Readback allows a difference of 0.000001 and Live appears to store 32-bit values, so a request like 77.7 on a 0–100 control would probably be rejected and restored. Not tested.
 - **Metre markers and visible placement.** Both need Live's UI. Markers were not inserted, so Composition stays at `Applied`, not `Verified`.
 - **Audio, listening and native single undo.** Not tested.
 
