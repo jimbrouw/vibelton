@@ -2,7 +2,7 @@
 
 ## Handoff
 
-**Written 23 December 2026, about 16:20 GMT, updated after the undo test passed.** Every claim here was true then and may have moved on. Check the branch, Live's session and the installed script before acting.
+**Written 23 December 2026, 16:40 GMT.** Every claim here was true then and may have moved on. Check the branch, pull request, Live's session and the installed script before acting.
 
 **Goal:** a local copilot for Ableton Live that Codex or Claude Code can use through MCP. Order agreed with Jim: safety fixes, read-only MCP, then MCP writes. The first two are done.
 
@@ -11,12 +11,15 @@
 - **Single undo passed in real Live** at 16:15 with bridge `2026-12-23-undo-step-1`, for one job with a pan and a device parameter. Three earlier jobs survived. Before the fix, one Undo reversed all four. See [CE-13](docs/step-1-counterexamples.md#ce-13--one-undo-reversed-several-separate-jobs).
 - The fix is `27923cd`. All four installed files match the repo. Backup: `~/.vibelton/bridge-backups/20261223T161201Z/Vibelton`.
 - Tests with the fix: 597 Python in the working tree, 566 Python and 19 JavaScript in a clean export. All pass.
-- Branch `fix/popout-button`, committed locally, nothing pushed. 35 other working-tree entries are Jim's own.
-- Live had the disposable Set open, with unsaved test devices.
+- Branch `fix/popout-button` was pushed to `origin` with this commit, at Jim's request. The repo is public. [Pull request 4](https://github.com/jimbrouw/vibelton/pull/4) into `main` is open on this branch, so it now includes all of this work. Its description was not updated and it was not merged.
+- 35 other working-tree entries are Jim's own. They were not committed or pushed.
+- Live had the disposable Set open, with unsaved test devices. No Vibelton server or watcher was running, and no MCP client is registered.
 
 **Next step: stop and ask Jim.** The agreed gates are met: single undo passed and a real client connected cleanly. MCP writes still need his separate approval, and nothing has been built. Tempo and arrangement copies are in the write design but have no proven single undo.
 
 Proposed to Jim, not approved: pan and named controls on Ableton's own devices only, each batch approved in Vibelton with hold-to-confirm. Before release, close the three open undo items in CE-13 and test Undo with a hand edit beside a job. Installing the script stays a separate approval.
+
+If Jim approves, start with failing tests in the repo. Send every write through the Production service, because the Remote Script does not check the Set's name. The [design](docs/phase-1-architecture.md) covers approval, expiry and read-back. If Jim has not answered, ask. Do not start.
 
 **Limits that still apply**
 
@@ -27,10 +30,11 @@ Proposed to Jim, not approved: pan and named controls on Ableton's own devices o
 
 **Suggested skills**
 
-- `tdd` if the undo grouping has to change.
+- `tdd` for the three open undo items in CE-13 and for any write tool.
 - `diagnosing-bugs` if one undo restores something unexpected.
 - `code-review` before asking Jim to approve any further Remote Script change.
 - `security-review` before any MCP write tool is offered, once Jim has approved building one.
+- `pr` if Jim wants pull request 4 described or split up.
 
 ## Done
 
