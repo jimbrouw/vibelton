@@ -14,7 +14,7 @@ QUEUE_DIR = os.path.join(os.path.expanduser("~"), ".vibelton")
 COMMANDS_FILE = os.path.join(QUEUE_DIR, "commands.jsonl")
 EVENTS_FILE = os.path.join(QUEUE_DIR, "events.jsonl")
 STATE_FILE = os.path.join(QUEUE_DIR, "state.json")
-BRIDGE_VERSION = "2026-12-22-command-outcome-1"
+BRIDGE_VERSION = "2026-12-23-undo-step-1"
 SUPPORTED_ACTIONS = frozenset((
     "composition_apply", "audio_import", "production_apply", "phase3b_arrangement_spike",
     "set_tempo", "set_song_position", "start_playback", "stop_playback",

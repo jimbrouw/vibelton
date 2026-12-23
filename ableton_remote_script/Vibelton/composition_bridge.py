@@ -1416,11 +1416,30 @@ class CompositionBridge:
             if settled is not None and 'finished_at' in result:
                 settled(None if result['status'] == 'Applied' else result.get('error') or result['status'])
 
+        undo_open = False
+
+        def close_undo_step():
+            nonlocal undo_open
+            if undo_open:
+                undo_open = False
+                try:
+                    self.song().end_undo_step()
+                except Exception:
+                    result['undo_grouped'] = False
+
         persist()
         mutated = False
         parameter_batch = False
         try:
             prepared = self._production_preflight(action)
+            # Live merges writes from separate jobs into one Undo unless each job opens its own step. Only jobs
+            # that finish in this tick get one: an open step would also swallow what the user does meanwhile.
+            if all(kind in ('mixer', 'device_parameter') for kind, _payload in prepared):
+                song = self.song()
+                result['undo_grouped'] = hasattr(song, 'begin_undo_step') and hasattr(song, 'end_undo_step')
+                if result['undo_grouped']:
+                    song.begin_undo_step()
+                    undo_open = True
             before, after = [], []
             for index, (kind, payload) in enumerate(prepared):
                 if kind in ('session_apply', 'session_rollback'):
@@ -1559,11 +1578,13 @@ class CompositionBridge:
                 result['action_index'] = index
                 result['completed_actions'] += 1
                 persist()
+            close_undo_step()
             result.update(status='Applied', before=before, after=after,
                           post_revision=self._production_state()['revision'], finished_at=time.time())
             persist()
             self._log('production_applied', 'Production actions applied and read back', {'job_id': job_id})
         except Exception as exc:
+            close_undo_step()
             partial = mutated or result.get('before') or result.get('unverified_fields')
             result.update(status='Partial failure' if partial else 'Failed', error=str(exc), finished_at=time.time())
             if parameter_batch:
