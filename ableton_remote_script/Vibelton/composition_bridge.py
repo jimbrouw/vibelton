@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import os
+import struct
 import time
 import uuid
 
@@ -56,7 +57,14 @@ def _production_complete_callback(finish, complete, failed):
         complete()
 
 
+def _held(value):
+    """The 32-bit value Live keeps for a parameter."""
+    return struct.unpack('f', struct.pack('f', value))[0]
+
+
 class CompositionBridge:
+    _undo_step_stuck = False    # Live refused to close a step, so later edits may be joining it
+
     def _midi_note_specification_cls(self):
         live_mod = Live
         if live_mod is None:
@@ -1302,7 +1310,25 @@ class CompositionBridge:
             failed(exc)
         return True
 
-    def _production_write_parameters(self, kind, payload, index, result, persist):
+    def _production_close_undo_step(self):
+        """Close the open step, trying twice. False means Live may still be adding edits to it."""
+        for _attempt in range(2):
+            try:
+                self.song().end_undo_step()
+            except Exception:
+                self._undo_step_stuck = True
+            else:
+                self._undo_step_stuck = False
+                return True
+        return False
+
+    def _production_undo_ready(self):
+        """Whether the next mixer or parameter job can have an undo step of its own."""
+        song = self.song()
+        return (hasattr(song, 'begin_undo_step') and hasattr(song, 'end_undo_step') and
+                (not self._undo_step_stuck or self._production_close_undo_step()))
+
+    def _production_write_parameters(self, kind, payload, index, result, persist, open_undo_step):
         if kind == 'device_parameter':
             track, dev_idx, param_idx, param, value = payload
             target = {'type': 'set_device_parameter', 'target_track_id': self._composition_track_id(track),
@@ -1347,6 +1373,9 @@ class CompositionBridge:
         try:
             for group in groups.values():
                 for field, param, value in group:
+                    if _held(original[field]) == _held(value):
+                        continue
+                    open_undo_step()
                     # A setter can change Live and then raise.
                     attempted[field] = param
                     param.value = value
@@ -1416,30 +1445,34 @@ class CompositionBridge:
             if settled is not None and 'finished_at' in result:
                 settled(None if result['status'] == 'Applied' else result.get('error') or result['status'])
 
+        # Live merges writes from separate jobs into one Undo unless each job opens its own step. The step opens
+        # at the first write that changes something, because Undo after an empty step could reverse the job before.
         undo_open = False
+
+        def open_undo_step():
+            nonlocal undo_open
+            song = self.song()
+            if not undo_open and hasattr(song, 'begin_undo_step') and hasattr(song, 'end_undo_step'):
+                song.begin_undo_step()
+                undo_open = result['undo_grouped'] = True
 
         def close_undo_step():
             nonlocal undo_open
             if undo_open:
                 undo_open = False
-                try:
-                    self.song().end_undo_step()
-                except Exception:
-                    result['undo_grouped'] = False
+                if not self._production_close_undo_step():
+                    result.update(undo_grouped=False, undo_step_open=True)
 
         persist()
         mutated = False
         parameter_batch = False
         try:
+            if self._undo_step_stuck and not self._production_close_undo_step():
+                raise RuntimeError('Live has not closed the undo step from an earlier job, so nothing was written')
             prepared = self._production_preflight(action)
-            # Live merges writes from separate jobs into one Undo unless each job opens its own step. Only jobs
-            # that finish in this tick get one: an open step would also swallow what the user does meanwhile.
+            # Only jobs that finish in this tick get a step: an open one would also swallow what the user does meanwhile.
             if all(kind in ('mixer', 'device_parameter') for kind, _payload in prepared):
-                song = self.song()
-                result['undo_grouped'] = hasattr(song, 'begin_undo_step') and hasattr(song, 'end_undo_step')
-                if result['undo_grouped']:
-                    song.begin_undo_step()
-                    undo_open = True
+                result['undo_grouped'] = False
             before, after = [], []
             for index, (kind, payload) in enumerate(prepared):
                 if kind in ('session_apply', 'session_rollback'):
@@ -1573,12 +1606,19 @@ class CompositionBridge:
                     continue
                 parameter_batch = True
                 result.update(before=before, after=after)
-                self._production_write_parameters(kind, payload, index, result, persist)
+                self._production_write_parameters(kind, payload, index, result, persist, open_undo_step)
                 mutated = True
                 result['action_index'] = index
                 result['completed_actions'] += 1
                 persist()
             close_undo_step()
+            if result.get('undo_step_open'):
+                raise RuntimeError('The changes were made and read back, but Live did not close the undo step. '
+                                   'Undo may also reverse later edits')
+            if parameter_batch:
+                result['no_change'] = before == after
+                if result['no_change']:
+                    result['undo_grouped'] = False
             result.update(status='Applied', before=before, after=after,
                           post_revision=self._production_state()['revision'], finished_at=time.time())
             persist()

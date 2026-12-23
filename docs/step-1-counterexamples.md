@@ -85,16 +85,29 @@ If the queue write fails, the draft becomes uncertain and cannot be resent. Draf
 
 ## CE-13 · One Undo reversed several separate jobs
 
-**Fixed. The fix [passed in real Live](step-1-live.md#single-undo-failed-then-passed-with-the-fix) for pan and a device parameter.** In Live 12.3.2 four Production jobs ran one after another, seconds apart. One Undo reversed all four. An earlier attempt with two jobs did the same. Live merges a script's mixer and parameter writes into one undo step unless the script opens a step for each job.
+**Fixed. The first fix [passed in real Live](step-1-live.md#single-undo-failed-then-passed-with-the-fix) for pan and a device parameter. Three follow-up gaps are closed in the repo only: not installed and not tried in Live.** In Live 12.3.2 four Production jobs ran one after another, seconds apart. One Undo reversed all four. An earlier attempt with two jobs did the same. Live merges a script's mixer and parameter writes into one undo step unless the script opens a step for each job.
 
 The risk is that undoing the last job also removes earlier work. Whether edits made by hand can be merged in the same way was not tested. Vibelton's own rollback restores recorded values and is not affected.
 
 - Test: `test_each_parameter_job_is_its_own_undo_step` and five more in [`tests/test_production_bridge.py`](../tests/test_production_bridge.py), commit `8570a60`. Four of the six failed before the fix. The other two guard limits that already held.
 - Fix: `27923cd`. Each mixer or parameter job opens one step and always closes it. The execution file records `undo_grouped`.
-- Open: if the step cannot open, the job is `Failed` and writes nothing, but `undo_grouped` still says `true`. The test checks only the status.
-- Open: if the step cannot be closed, the job is `Applied` with `undo_grouped: false`. Live may then keep the step open and merge later edits into it.
-- Not tested: a job whose values already match Live may leave an empty step, so Undo could reverse the job before it. Edits made by hand next to a Vibelton job were not tested either.
 - Limits: arrangement, Session, drum split, sample, Composition Lab and chat changes are not grouped. Most of them finish over several ticks, and a step left open would also swallow the user's own edits.
+
+### The three follow-up gaps
+
+Bridge `2026-12-23-undo-step-2`. The tests came first: nine of the undo tests failed before the fix.
+
+| Gap | Before | Now |
+| --- | --- | --- |
+| The step cannot open | `Failed`, nothing written, but `undo_grouped: true` | `undo_grouped` is `false` until a step has really opened. |
+| The step cannot be closed | `Applied` with `undo_grouped: false`, and Live might keep merging later edits | The bridge tries twice. If both fail the job is `Partial failure` with `undo_step_open: true`, and its values stay recorded for rollback. No Production job writes until the old step closes. The bridge retries at each state export, about once a second. |
+| The job changes nothing | An empty step was opened, so Undo might reverse the job before it | The step opens at the first value that differs from Live. A job with nothing to change opens none and reports `no_change: true`. |
+
+- The bridge advertises `parameter_undo_v1` only while it can give a job its own step.
+- A value counts as already in place only if Live would hold exactly the same 32-bit number, so a small drift is still restored.
+- Limit: while a step is stuck, recorded rollback is refused too. Undo in Live still works, but may reverse more than the job.
+- Limit: nobody has seen real Live refuse to open or close a step. These cases rest on fakes.
+- **Not tested:** Undo with an edit made by hand next to a Vibelton job. That needs real Live.
 
 ## Reproduction and totals
 

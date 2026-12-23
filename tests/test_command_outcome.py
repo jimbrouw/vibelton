@@ -56,6 +56,27 @@ class CommandOutcomeTests(unittest.TestCase):
     def send(self, *actions):
         self.bridge._handle_command(json.dumps({"id": "cmd", "actions": list(actions)}))
 
+    def test_the_undo_capability_is_advertised_only_while_it_holds(self):
+        state_file = Path(self.tmp.name) / "state.json"
+        self.bridge._composition_state = lambda: {"composition_tracks": []}
+        self.bridge._production_state = lambda: {"tracks": []}
+        self.song.tracks = []
+        end = Mock()
+        bridge_module = self.bridge_class._write_state.__globals__
+        with patch.dict(bridge_module, {"STATE_FILE": str(state_file)}):
+            def advertised():
+                self.bridge._write_state("connected")
+                return "parameter_undo_v1" in json.loads(state_file.read_text())["capabilities"]
+            self.assertFalse(advertised())    # a host without undo steps
+            self.song.begin_undo_step, self.song.end_undo_step = Mock(), end
+            self.assertTrue(advertised())
+            end.assert_not_called()
+            self.bridge._undo_step_stuck, end.side_effect = True, RuntimeError("no")
+            self.assertFalse(advertised())
+            end.side_effect = None            # the regular state export keeps trying, and recovers
+            self.assertTrue(advertised())
+            self.assertFalse(self.bridge._undo_step_stuck)
+
     def tick(self):
         """Run everything Live would run on later ticks."""
         while self.later:

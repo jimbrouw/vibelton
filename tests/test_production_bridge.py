@@ -377,7 +377,7 @@ class ProductionBridgeTests(unittest.TestCase):
         self.assertTrue(self.bridge._production_undo_ready())
 
     def test_a_step_that_will_not_close_is_a_failure_and_blocks_later_writes(self) -> None:
-        calls = self.undo_song(end_error=3)
+        calls = self.undo_song(end_error=6)    # two tries each for the job, the readiness check and the next job
         job = self.two_pans(.25, -.25)
         with self.assertRaisesRegex(RuntimeError, 'did not close the undo step'):
             self.bridge._production_apply(job)
@@ -393,7 +393,7 @@ class ProductionBridgeTests(unittest.TestCase):
         refused = self.two_pans(.5, -.5)
         with self.assertRaisesRegex(RuntimeError, 'undo step from an earlier job'):
             self.bridge._production_apply(refused)
-        self.assertEqual(['end'], calls)
+        self.assertEqual(['end', 'end'], calls)
         self.assertEqual('Failed', self.result(refused)['status'])
 
         # The host lets go: the next job closes the old step first, then works normally.
