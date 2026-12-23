@@ -102,6 +102,13 @@ class PreviewTest(WriteCase):
         self.state["production"]["tracks"][0]["devices"][0]["parameters"][0]["name"] = " "
         self.assertEqual(["control_not_named"], self.blocked(self.control()))
 
+    def test_no_reply_holds_an_internal_id(self) -> None:
+        preview = self.preview(self.pan(), self.control())
+        replies = [preview, self.ask(preview["preview_id"])]
+        replies.append(self.call("job_status", job_id=replies[1]["request_id"]))
+        for private in ("bass-id", "target_track_id", "_internal"):
+            self.assertNotIn(private, json.dumps(replies))
+
     def test_the_set_and_the_bridge_must_qualify(self) -> None:
         self.state["capabilities"].remove("parameter_undo_v1")
         self.assertEqual(["single_undo_unavailable"], self.blocked(self.pan()))
@@ -231,13 +238,30 @@ class ApprovalTest(WriteCase):
         rack = {"type": "set_device_parameter", "target_track_id": "bass-id", "device_index": 1, "parameter_index": 0, "value": .1}
         for actions in ([{**mixer, "values": {"volume": 1.0}}], [{**mixer, "values": {"pan": .1, "volume": 1.0}}], [rack], [],
                         [{"type": "probe_arrangement_locators"}], [{**rack, "device_index": 9}], [{**mixer, "values": {"pan": 7}}],
-                        [{**mixer, "values": {"pan": .1}}] * 17, "nonsense", [None]):
+                        [{**mixer, "values": {"pan": .1}}, {**mixer, "values": {"pan": .2}}], [{**mixer, "values": {"pan": .1}}] * 17, "nonsense", [None]):
             production._write(path, {**record, "actions": actions})
             card = self.card(request_id)
             self.assertIs(False, card["can_approve"], actions)
+            if actions == [{"type": "probe_arrangement_locators"}]:
+                self.assertIn("Only track pan and device controls", card["reason"])
             with self.assertRaises(ValueError):
                 mcp_requests.begin_hold({"request_id": request_id, "digest": card["digest"] or "x"})
         self.assertEqual([], self.sent)
+
+    def test_a_forged_request_cannot_target_an_original_set(self) -> None:
+        request_id = self.request()
+        path = production.ROOT / "mcp-requests" / "requests" / (request_id + ".json")
+        self.state["production"]["set_path"] = "/original.als"
+        production._write(path, {**production._read(path), "set_path": "/original.als"})
+        card = self.card(request_id)
+        self.assertEqual((False, True), (card["can_approve"], "working copy" in card["reason"]))
+
+    def test_two_app_processes_cannot_both_send_one_request(self) -> None:
+        payload = self.hold(self.request())
+        # The other process decides after this one has looked and before it commits.
+        mcp_requests._create(mcp_requests._path("decisions", payload["request_id"]), {"state": "rejected", "decided_at": self.now})
+        with patch.object(mcp_requests, "_decision", lambda _id: None):
+            self.refuse_approval("already", payload)
 
     def test_everything_is_checked_again_at_approval(self) -> None:
         def edited(): self.state["production"]["revision"] = "edited"
