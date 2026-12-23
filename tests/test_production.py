@@ -103,6 +103,20 @@ class ProductionServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'state changed'):
             production.execute({'plan_id': newer['id'], 'working_copy_confirmed': True})
 
+    def test_dry_run_and_unpersisted_status_write_no_files(self) -> None:
+        job = production.execute({'plan_id': self.make_plan()['id'], 'working_copy_confirmed': True})
+        production._write(self.root / 'queue' / 'production-executions' / (job['id'] + '.json'),
+                          {'status': 'Applied', 'post_revision': 'before', 'completed_actions': 1})
+        files = lambda: {str(p): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
+        before = files()
+        self.assertEqual('Applied', production.job_status(job['id'], persist=False)['status'])
+        self.assertEqual(before, files())
+        dry = production.rollback({'job_id': job['id'], 'working_copy_confirmed': True, 'dry_run': True})
+        self.assertEqual(1, dry['removable_count'])
+        self.assertEqual(before, files())
+        production.job_status(job['id'])
+        self.assertNotEqual(before, files())
+
     def test_applied_fixture_can_queue_exact_rollback(self) -> None:
         plan = self.make_plan()
         job = production.execute({'plan_id': plan['id'], 'working_copy_confirmed': True})

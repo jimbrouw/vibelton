@@ -1701,7 +1701,8 @@ def _section_marker(plan: dict[str, Any], section: str, locators: list[dict[str,
     return []
 
 
-def job_status(job_id: str) -> dict[str, Any]:
+def job_status(job_id: str, persist: bool = True) -> dict[str, Any]:
+    """Status plus bridge readback. ``persist=False`` skips the bookkeeping writes."""
     try:
         uuid.UUID(job_id)
     except (ValueError, TypeError):
@@ -1713,7 +1714,7 @@ def job_status(job_id: str) -> dict[str, Any]:
     if execution:
         job["execution"] = execution
         job["status"] = execution["status"]
-        if not job.get("execution_logged"):
+        if persist and not job.get("execution_logged"):
             _append_operation("bridge_result", job_id, {
                 "status": execution["status"], "completed_actions": execution.get("completed_actions", 0),
             })
@@ -1727,7 +1728,7 @@ def job_status(job_id: str) -> dict[str, Any]:
         planned = sum(len(a.get("copies", [])) for a in plan.get("actions", []) if a.get("type") == "apply_arrangement_copies")
         job["explanation"] = errors.explain_job(job, planned or None)
     if execution:
-        placements = _placement_records(job)
+        placements = _placement_records(job, persist=persist)
         if placements:
             job["placements"] = placements
         report = job.get("rollback_report")
@@ -1735,7 +1736,7 @@ def job_status(job_id: str) -> dict[str, Any]:
             removed = int(execution.get("deleted_copies", report["removable_count"]))
             job["message"] = rollback_safety.summarise(removed, report["total"], report["skipped"],
                                                        markers=len(report.get("locators_to_remove", [])))
-            if not job.get("placements_updated"):
+            if persist and not job.get("placements_updated"):
                 _mark_removed(job["rollback_of"], [r["key"] for r in report.get("would_remove", []) if r.get("key")],
                               report.get("locators_to_remove", []))
                 job["placements_updated"] = True
@@ -1774,7 +1775,7 @@ def rollback(payload: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("Rollback input must contain only job_id, working_copy_confirmed and optional dry_run")
         if payload.get("working_copy_confirmed") is not True and not dry_run:
             raise ValueError("Confirm the working copy before rolling back a production plan")
-        original = job_status(payload.get("job_id"))
+        original = job_status(payload.get("job_id"), persist=not dry_run)
         if original["status"] not in {"Applied", "Partial failure", "Failed"}:
             raise ValueError("Only an applied or partially applied production job can be rolled back")
         execution = original.get("execution", {})
