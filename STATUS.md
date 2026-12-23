@@ -2,7 +2,7 @@
 
 ## Handoff
 
-**Updated 23 December 2026 on Jim's Mac mini**, on local branch `feat/mcp-writes`, started from `67544e6`. Nothing from this branch has been pushed. Check the branch, pull request and tests before relying on this.
+**Updated 23 December 2026 on Jim's Mac mini, to hand over to the MacBook.** The work is on branch `feat/mcp-writes`, started from `67544e6` and pushed to GitHub at Jim's request. It has no pull request. Work on the Mac mini has stopped. Check the branch, pull request and tests before relying on this.
 
 **Goal:** a local copilot for Ableton Live that Codex or Claude Code can use through MCP. Order agreed with Jim: safety fixes, read-only MCP, then MCP writes.
 
@@ -15,10 +15,22 @@
 - Tests: 608 Python and 31 JavaScript, all passing, up from 566 and 19 at the start of this branch. These include one run through the real MCP process, app server and Remote Script code against a fake Song. The card was also checked in headless Chrome. A fresh review's findings are in [CE-14](docs/step-1-counterexamples.md#ce-14--faults-a-fresh-review-found-in-the-mcp-write-path).
 - [Pull request 4](https://github.com/jimbrouw/vibelton/pull/4) from `fix/popout-button` into `main` was open, mergeable and unmerged at `67544e6`, with no automatic checks. Its description covers only the first four changes of its 50 commits.
 
-**Next step: ask Jim.** Two approvals are needed, and neither has been given:
+**Pick up on the MacBook**
 
-1. Install the new Remote Script, and where: the MacBook with its disposable Set, or the Mac mini.
-2. Then run the Live test below.
+1. Leave the main checkout alone. It is on `fix/popout-button` with Jim's 35 uncommitted files. From it, run `git fetch origin`, then make a separate worktree: `git worktree add --track -b feat/mcp-writes <new folder> origin/feat/mcp-writes`. Do not switch branch, pull or stash in the main checkout.
+2. In the new worktree, run both test suites with a temporary `HOME` and no `.env.local`. Expect 608 Python and 31 JavaScript tests to pass.
+3. **Stop and ask Jim to approve the install.** He has asked for the handover, not the install or the Live test. Show him the two files that change:
+
+| File | Installed now, by the 23 December record | New |
+| --- | --- | --- |
+| `Vibelton.py` | `a3fbec220286` | `c199ee440ccd` |
+| `composition_bridge.py` | `8a6b955d2672` | `763c817fef93` |
+
+These are SHA-256 prefixes. If the installed files do not match the middle column, stop and find out why.
+
+4. Once approved, close Live, make and check a new fourth backup in `~/.vibelton/bridge-backups`, and copy only those two files to `~/Music/Ableton/User Library/Remote Scripts/Vibelton`. Start Live and check that it reports `2026-12-23-undo-step-2` and `parameter_undo_v1`. To go back, close Live, restore the new backup and restart Live. The [last install](docs/step-1-live.md) was done this way.
+5. Start the app from the new worktree with `python3 -m vibelton.server`, and open the address it prints. Port 8765 belongs to another app there, so expect a different port. The approval card is on that page. Point the MCP client at `scripts/vibelton_mcp.py` in the same worktree.
+6. Run the Live test below, if Jim has approved it. Record only what was seen in [step-1-live.md](docs/step-1-live.md), then update this file.
 
 **Live test, when approved.** In the disposable copy only:
 
@@ -29,7 +41,7 @@
 
 **Limits that still apply**
 
-- No Remote Script install, push, merge, spending, installs outside the repo, feature removal or wider scope without Jim's approval. `request_rollback`, tempo and arrangement copies are out of scope.
+- No Remote Script install, further push, pull request, merge, spending, installs outside the repo, feature removal or wider scope without Jim's approval. `request_rollback`, tempo and arrangement copies are out of scope.
 - Write to Live only in the disposable copy. Jim chooses Don't Save when closing it.
 - On the MacBook, keep all three script backups until Jim says delete. The local chat histories there still hold the clipboard text and have not been approved for deletion. Never print or commit that text.
 - The [design](docs/phase-1-architecture.md), [setup guide](docs/mcp.md), [counterexamples](docs/step-1-counterexamples.md) and [Live record](docs/step-1-live.md) hold the detail.
@@ -72,8 +84,8 @@
 
 ## Blocked or awaiting a decision
 
-- **Jim:** approval to install bridge `2026-12-23-undo-step-2`, and on which Mac to run the Live test.
-- **Jim:** approval to push `feat/mcp-writes` or open a pull request.
+- **Jim, on the MacBook:** approval to install bridge `2026-12-23-undo-step-2` and run the Live test.
+- **Jim:** whether to open a pull request for `feat/mcp-writes`.
 
 ## Handover notes
 
