@@ -28,11 +28,11 @@
 
 ## In progress
 
-- **Single undo.** Staged in the disposable Set: one earlier edit (`4-Audio` pan 0.5, about 25R), then one job with two edits (`2-MIDI` pan -0.25, about 12L, Operator Algorithm 0 to 5). A watcher records what one Undo changes. Jim has to press Cmd+Z, because this session cannot send keys to Live. The bridge has no undo grouping, so this may fail.
+- **Single undo.** Was staged in the disposable Set: one earlier edit (`4-Audio` pan 0.5, about 25R), then one job with two edits (`2-MIDI` pan -0.25, about 12L, Operator Algorithm 0 to 5). A watcher records what one Undo changes. Jim has to press Cmd+Z, because this session cannot send keys to Live. The bridge has no undo grouping, so this may fail. Live was closed at 12:19 on 23 December before anyone pressed Undo, so the test has **no result** and must be staged again (`undo_arm`, then `undo_watch`, in `scripts/live_step1_probe.py` with a new session ID and output folder; the test devices must be loaded first with `device_names`).
 
 ## Blocked or awaiting a decision
 
-- **Jim:** press Cmd+Z once in Live for the test above. Write nothing else to Live first.
+- **Jim:** say when you are at the computer, so the test can be staged again and you can press Cmd+Z once.
 - If single undo fails, the fix needs a Remote Script change, a new backup and Jim's approval to install it.
 - MCP writes need Jim's separate approval after single undo passes. Not started.
 
