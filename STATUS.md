@@ -28,7 +28,7 @@
 
 ## In progress
 
-- **Single undo.** Staged in the disposable Set: one earlier edit (`4-Audio` pan 50R), then one job with two edits (`2-MIDI` pan 25L, Operator Algorithm 0 to 5). A watcher records what one Undo changes. Jim has to press Cmd+Z, because this session cannot send keys to Live. The bridge has no undo grouping, so this may fail.
+- **Single undo.** Staged in the disposable Set: one earlier edit (`4-Audio` pan 0.5, about 25R), then one job with two edits (`2-MIDI` pan -0.25, about 12L, Operator Algorithm 0 to 5). A watcher records what one Undo changes. Jim has to press Cmd+Z, because this session cannot send keys to Live. The bridge has no undo grouping, so this may fail.
 
 ## Blocked or awaiting a decision
 
