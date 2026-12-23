@@ -16,6 +16,8 @@
 
 **Next step: stop and ask Jim.** The agreed gates are met: single undo passed and a real client connected cleanly. MCP writes still need his separate approval, and nothing has been built. Tempo and arrangement copies are in the write design but have no proven single undo.
 
+Proposed to Jim, not approved: pan and named controls on Ableton's own devices only, each batch approved in Vibelton with hold-to-confirm. Before release, close the three open undo items in CE-13 and test Undo with a hand edit beside a job. Installing the script stays a separate approval.
+
 **Limits that still apply**
 
 - No MCP writes, Remote Script install, spending, installs outside the repo or feature removal without Jim's approval.

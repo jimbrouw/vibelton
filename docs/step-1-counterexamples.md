@@ -91,6 +91,9 @@ The risk is that undoing the last job also removes earlier work. Whether edits m
 
 - Test: `test_each_parameter_job_is_its_own_undo_step` and five more in [`tests/test_production_bridge.py`](../tests/test_production_bridge.py), commit `8570a60`. Four of the six failed before the fix. The other two guard limits that already held.
 - Fix: `27923cd`. Each mixer or parameter job opens one step and always closes it. The execution file records `undo_grouped`.
+- Open: if the step cannot open, the job is `Failed` and writes nothing, but `undo_grouped` still says `true`. The test checks only the status.
+- Open: if the step cannot be closed, the job is `Applied` with `undo_grouped: false`. Live may then keep the step open and merge later edits into it.
+- Not tested: a job whose values already match Live may leave an empty step, so Undo could reverse the job before it. Edits made by hand next to a Vibelton job were not tested either.
 - Limits: arrangement, Session, drum split, sample, Composition Lab and chat changes are not grouped. Most of them finish over several ticks, and a step left open would also swallow the user's own edits.
 
 ## Reproduction and totals
