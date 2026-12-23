@@ -18,24 +18,28 @@
 - During that work the delegate's scratch script briefly overwrote the real `~/.vibelton/state.json` with fake data. Live rewrote it within moments. Nothing was queued, and the event log has no entries from it.
 - CE-09 fixed with Jim's approval: sample range, import, smart import, audio to MIDI and slicing now need a named working copy. All 544 Python tests pass.
 - Live restarted on 23 December with the new script. CE-06 to CE-09 [passed in real Live](docs/step-1-live.md#ce-06-to-ce-09-in-real-live). The clipboard text has left `state.json`.
+- Built the [read-only MCP server](docs/mcp.md) with the seven approved tools. No SDK or install. The process disables its own queue, file writes and cloud planner. All 575 Python tests pass, and the tests caught 14 of 14 deliberate faults. In real Live it reported a placed clip as `verified` and a refused job as `failed`, with no file changed.
 - Deleted the seven test files that held the clipboard text.
 
 ## In progress
 
-- Read-only MCP server: `live_status`, `theory_card`, `plan_local`, `composition_compile`, `preview_batch`, `job_status`, `preview_rollback`. No write tools.
+- Nothing. Next is the native single-undo proof in real Live, once Jim agrees to the test.
 
 ## Blocked or awaiting a decision
 
 - **Jim:** the first disposable Set was saved when Live quit, so its file holds the clipboard text. Delete that Set, or keep it? Nothing has been deleted.
+- **Jim:** connect Codex or Claude Code with the command in [docs/mcp.md](docs/mcp.md). No real client has connected yet.
+- **Jim:** should assistants see parameter names? They are hidden under the approved boundary, which makes `set_device_parameter` previews hard to use.
 - Before MCP writes: separate approval, and native single undo proven in real Live.
 
 ## Handover notes
 
+- `theory_card` spells F# minor with flats (Gb, Ab, Db). The fault is in `vibelton/music_theory.py`, predates the MCP work and also affects the app. Not fixed.
 - `fix/popout-button` holds 35 working-tree entries that predate this work. Commit by explicit path. `vibelton/server.py` imports untracked `taste` and `als_corpus`, so do not commit it alone.
 - Port 8765 belongs to another app. `.env.local` can hold an API key and the server loads it, so chat may make a paid call. The Live driver avoids both.
 
 ## Decisions
 
-- Jim chose hybrid MCP on 22 December. Keep deterministic local planning and optional API access. No MCP server or write tools are enabled.
+- Jim chose hybrid MCP on 22 December. Keep deterministic local planning and optional API access. The read-only MCP server is built but not registered with any client. No write tools exist.
 - Distinguish a queued request, handler completion, verified readback and human listening. Existing evidence shows they can diverge.
 - A permanently unreadable parameter needs inspection. Never infer successful restoration from a queue acknowledgement or a mix/device undo notice.

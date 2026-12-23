@@ -135,6 +135,10 @@ python3 -m unittest discover -s tests
 
 Tests cover planning, theory, local APIs, samples, analysis, Composition Lab, Production, rollback and bridge failures on fake Live objects. Real Live evidence is recorded separately in the smoke reports.
 
+## Codex and Claude Code
+
+An optional [read-only MCP server](docs/mcp.md) lets either assistant check Live, preview changes and read job results. It has no tools that change Live.
+
 ## Known Limits
 
 - Mix and device undo notices can appear before Live confirms rollback. Check the actual job and the values in Live.
