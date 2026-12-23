@@ -288,6 +288,93 @@ class ProductionBridgeTests(unittest.TestCase):
         self.assertEqual(0.0, self.song.tracks[0].mixer_device.panning.value)
         self.assertEqual('Applied', self.result(second)['status'])
 
+    def undo_song(self, end_error: bool = False, begin_error: bool = False) -> list:
+        """A Song that logs undo-step calls and pan writes in order. Live merges writes made outside a step."""
+        calls: list = []
+
+        class LoggedPan(QuantizedParameter):
+            value = property(lambda p: p._value, lambda p, value: (calls.append(value), setattr(p, '_value', value))[0])
+
+        class UndoSong(Song):
+            def begin_undo_step(self) -> None:
+                if begin_error:
+                    raise RuntimeError('Host could not open an undo step')
+                calls.append('begin')
+
+            def end_undo_step(self) -> None:
+                calls.append('end')
+                if end_error:
+                    raise RuntimeError('Host could not close the undo step')
+
+        self.song = UndoSong()
+        self.song.tracks.append(Track())
+        for track in self.song.tracks:
+            track.mixer_device.panning = LoggedPan(0.0)
+        self.track_id = self.bridge._composition_track_id(self.song.tracks[0])
+        calls.clear()
+        return calls
+
+    def two_pans(self, first: float, second: float) -> dict:
+        action = self.action(self.bridge._production_state()['revision'], first)
+        action['actions'].append({'type': 'set_track_mixer', 'values': {'pan': second},
+                                  'target_track_id': self.bridge._composition_track_id(self.song.tracks[1])})
+        return action
+
+    def test_each_parameter_job_is_its_own_undo_step(self) -> None:
+        # In Live 12.3.2 one Undo reversed four separate jobs, because no job opened a step of its own.
+        calls = self.undo_song()
+        for values in ((.25, -.25), (.5, -.5)):
+            job = self.two_pans(*values)
+            self.bridge._production_apply(job)
+            self.assertIs(True, self.result(job)['undo_grouped'])
+        self.assertEqual(['begin', .25, -.25, 'end', 'begin', .5, -.5, 'end'], calls)
+
+    def test_undo_step_is_closed_after_a_failed_write_and_its_restore(self) -> None:
+        calls = self.undo_song()
+        failing = FaultyWriteParameter(raises_after_write=True, can_restore=True)
+        failing.min = -1.0
+        self.song.tracks[1].mixer_device.panning = failing
+        job = self.two_pans(.25, .82)
+        with self.assertRaises(RuntimeError):
+            self.bridge._production_apply(job)
+        self.assertEqual(['begin', .25, 'end'], calls)
+        self.assertEqual([.82, .1], failing.writes[:2])
+        self.assertEqual('Partial failure', self.result(job)['status'])
+        self.assertIs(True, self.result(job)['undo_grouped'])
+
+    def test_no_undo_step_is_opened_for_a_refused_job(self) -> None:
+        calls = self.undo_song()
+        with self.assertRaisesRegex(RuntimeError, 'state changed'):
+            self.bridge._production_apply(self.action('stale', .25))
+        self.assertEqual([], calls)
+
+    def test_nothing_is_written_when_the_undo_step_cannot_open(self) -> None:
+        calls = self.undo_song(begin_error=True)
+        job = self.two_pans(.25, -.25)
+        with self.assertRaisesRegex(RuntimeError, 'could not open'):
+            self.bridge._production_apply(job)
+        self.assertEqual([], calls)
+        self.assertEqual('Failed', self.result(job)['status'])
+
+    def test_a_job_that_was_not_grouped_says_so(self) -> None:
+        self.undo_song(end_error=True)
+        unclosed = self.two_pans(.25, -.25)
+        self.bridge._production_apply(unclosed)
+        self.song = Song()    # a host without undo steps
+        self.track_id = self.bridge._composition_track_id(self.song.tracks[0])
+        unsupported = self.action(self.bridge._production_state()['revision'], .25)
+        self.bridge._production_apply(unsupported)
+        for job in (unclosed, unsupported):
+            self.assertEqual(('Applied', False), (self.result(job)['status'], self.result(job)['undo_grouped']))
+
+    def test_jobs_that_finish_on_a_later_tick_leave_no_step_open(self) -> None:
+        # A step left open between ticks would also swallow whatever the user does meanwhile.
+        calls = self.undo_song()
+        self.bridge._production_preflight = lambda action: [('locator_probe', None)]
+        self.bridge._production_probe_locators = lambda result, complete, fail: None
+        self.bridge._production_apply(self.action('any', .25))
+        self.assertEqual([], calls)
+
     def test_stale_state_is_rejected_before_mutation(self) -> None:
         action = self.action('stale', .25)
         with self.assertRaisesRegex(RuntimeError, 'state changed'):
