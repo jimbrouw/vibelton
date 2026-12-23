@@ -288,8 +288,12 @@ class ProductionBridgeTests(unittest.TestCase):
         self.assertEqual(0.0, self.song.tracks[0].mixer_device.panning.value)
         self.assertEqual('Applied', self.result(second)['status'])
 
-    def undo_song(self, end_error: bool = False, begin_error: bool = False) -> list:
-        """A Song that logs undo-step calls and pan writes in order. Live merges writes made outside a step."""
+    def undo_song(self, end_error: bool | int = False, begin_error: bool = False) -> list:
+        """A Song that logs undo-step calls and pan writes in order. Live merges writes made outside a step.
+
+        ``end_error`` is True to refuse every close, or a number of closes to refuse first.
+        """
+        failures = [end_error]
         calls: list = []
 
         class LoggedPan(QuantizedParameter):
@@ -303,7 +307,8 @@ class ProductionBridgeTests(unittest.TestCase):
 
             def end_undo_step(self) -> None:
                 calls.append('end')
-                if end_error:
+                if failures[0]:
+                    failures[0] = failures[0] if failures[0] is True else failures[0] - 1
                     raise RuntimeError('Host could not close the undo step')
 
         self.song = UndoSong()
@@ -355,17 +360,96 @@ class ProductionBridgeTests(unittest.TestCase):
             self.bridge._production_apply(job)
         self.assertEqual([], calls)
         self.assertEqual('Failed', self.result(job)['status'])
+        self.assertIs(False, self.result(job)['undo_grouped'])
 
     def test_a_job_that_was_not_grouped_says_so(self) -> None:
-        self.undo_song(end_error=True)
-        unclosed = self.two_pans(.25, -.25)
-        self.bridge._production_apply(unclosed)
-        self.song = Song()    # a host without undo steps
-        self.track_id = self.bridge._composition_track_id(self.song.tracks[0])
+        self.assertFalse(self.bridge._production_undo_ready())    # a host without undo steps
         unsupported = self.action(self.bridge._production_state()['revision'], .25)
         self.bridge._production_apply(unsupported)
-        for job in (unclosed, unsupported):
-            self.assertEqual(('Applied', False), (self.result(job)['status'], self.result(job)['undo_grouped']))
+        self.assertEqual(('Applied', False), (self.result(unsupported)['status'], self.result(unsupported)['undo_grouped']))
+
+    def test_a_step_that_closes_on_the_second_try_is_closed(self) -> None:
+        calls = self.undo_song(end_error=1)
+        job = self.two_pans(.25, -.25)
+        self.bridge._production_apply(job)
+        self.assertEqual(['begin', .25, -.25, 'end', 'end'], calls)
+        self.assertEqual(('Applied', True), (self.result(job)['status'], self.result(job)['undo_grouped']))
+        self.assertTrue(self.bridge._production_undo_ready())
+
+    def test_a_step_that_will_not_close_is_a_failure_and_blocks_later_writes(self) -> None:
+        calls = self.undo_song(end_error=3)
+        job = self.two_pans(.25, -.25)
+        with self.assertRaisesRegex(RuntimeError, 'did not close the undo step'):
+            self.bridge._production_apply(job)
+        stuck = self.result(job)
+        self.assertEqual(('Partial failure', False, True), (stuck['status'], stuck['undo_grouped'], stuck['undo_step_open']))
+        # The values did change, so everything the recorded rollback needs is there.
+        self.assertEqual([.25, -.25], [entry['values']['pan'] for entry in stuck['after']])
+        self.assertEqual(self.bridge._production_state()['revision'], stuck['post_revision'])
+        self.assertFalse(self.bridge._production_undo_ready())
+        calls.clear()
+
+        # Anything written now would join the open step, so nothing is.
+        refused = self.two_pans(.5, -.5)
+        with self.assertRaisesRegex(RuntimeError, 'undo step from an earlier job'):
+            self.bridge._production_apply(refused)
+        self.assertEqual(['end'], calls)
+        self.assertEqual('Failed', self.result(refused)['status'])
+
+        # The host lets go: the next job closes the old step first, then works normally.
+        calls.clear()
+        later = self.two_pans(.5, -.5)
+        self.bridge._production_apply(later)
+        self.assertEqual(['end', 'begin', .5, -.5, 'end'], calls)
+        self.assertEqual(('Applied', True), (self.result(later)['status'], self.result(later)['undo_grouped']))
+        self.assertTrue(self.bridge._production_undo_ready())
+
+    def test_the_first_error_is_kept_when_the_step_also_will_not_close(self) -> None:
+        self.undo_song(end_error=True)
+        failing = FaultyWriteParameter(raises_after_write=True, can_restore=True)
+        failing.min = -1.0
+        self.song.tracks[1].mixer_device.panning = failing
+        job = self.two_pans(.25, .82)
+        with self.assertRaisesRegex(RuntimeError, 'Host setter raised'):
+            self.bridge._production_apply(job)
+        self.assertEqual((False, True), (self.result(job)['undo_grouped'], self.result(job)['undo_step_open']))
+
+    def test_a_job_that_changes_nothing_leaves_no_empty_undo_step(self) -> None:
+        # Undo after an empty step could reverse the job before it.
+        calls = self.undo_song()
+        self.bridge._production_apply(self.two_pans(.25, -.25))
+        calls.clear()
+        job = self.two_pans(.25, -.25)
+        self.bridge._production_apply(job)
+        self.assertEqual([], calls)
+        same = self.result(job)
+        self.assertEqual(('Applied', False, True), (same['status'], same['undo_grouped'], same['no_change']))
+        self.assertEqual(same['before'], same['after'])
+        self.assertEqual(2, same['completed_actions'])
+
+    def test_values_already_in_place_are_not_written_again(self) -> None:
+        calls = self.undo_song()
+        self.song.tracks[0].mixer_device.panning._value = 0.10000000149011612    # how Live holds 0.1
+        job = self.two_pans(.1, -.25)
+        self.bridge._production_apply(job)
+        self.assertEqual(['begin', -.25, 'end'], calls)
+        self.assertEqual((True, False), (self.result(job)['undo_grouped'], self.result(job)['no_change']))
+
+    def test_a_small_real_change_is_still_written(self) -> None:
+        # A recorded rollback restores even a small drift, so "close enough" is not "already there".
+        calls = self.undo_song()
+        self.song.tracks[0].mixer_device.panning._value = 0.1000005
+        self.bridge._production_apply(self.two_pans(.1, 0.0))
+        self.assertEqual(['begin', .1, 'end'], calls)
+
+    def test_a_write_live_ignores_does_not_claim_an_undo(self) -> None:
+        self.undo_song()
+        class Snaps(QuantizedParameter):
+            value = property(lambda p: p._value, lambda p, value: None)
+        self.song.tracks[0].mixer_device.panning = Snaps(.5)
+        job = self.two_pans(.5000005, 0.0)    # inside the readback tolerance, so the job is applied
+        self.bridge._production_apply(job)
+        self.assertEqual(('Applied', False, True), tuple(self.result(job)[k] for k in ('status', 'undo_grouped', 'no_change')))
 
     def test_jobs_that_finish_on_a_later_tick_leave_no_step_open(self) -> None:
         # A step left open between ticks would also swallow whatever the user does meanwhile.
