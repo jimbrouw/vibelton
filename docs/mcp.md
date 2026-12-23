@@ -54,6 +54,8 @@ This covers the Vibelton tools only. Your assistant may have its own access to f
 
 ## Not proven yet
 
-- The protocol was tested with scripted clients using the current version (2026-07-28) and the older handshake. No real Codex or Claude Code session has connected yet.
+- Claude Code 2.1.355 connected on 23 December 2026 and used all seven tools on a disposable Set, with protocol 2026-07-28. Codex has not been tried. The older handshake was tested with scripted clients only.
+- Control names can reveal which Ableton device is on a track. In that session Claude recognised Operator, Wavetable and Drift, although device names are never sent.
+- Only the first 16 controls of a device are listed, and the result does not say when there are more.
 - The list of Ableton's own devices was taken from Live 12.3.2. A device added in a later version stays unnamed until it is added to the list.
 - One native Undo for a whole batch has not been proven in Live. That has to happen before any tool that writes.

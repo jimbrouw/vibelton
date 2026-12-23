@@ -53,20 +53,35 @@ If the queue write fails, the draft becomes uncertain and cannot be resent. Draf
 
 - Tests: [`tests/test_chat_review.py`](../tests/test_chat_review.py) and [`tests/chat_review_card.test.cjs`](../tests/chat_review_card.test.cjs). Against the previous server, 21 of the 27 Python tests fail. All 27 pass now, as do the five card tests.
 - Fix: `61b6015`.
-- Limits: chat changes still have no recorded rollback. The card's logic was tested on a fake page, and nobody has checked it in a browser yet.
+- Limits: chat changes still have no recorded rollback. The page itself was checked against real Live on 23 December. See the [record](step-1-live.md#browser-chat-original-set-and-a-real-mcp-client).
 
 ## CE-08 · Composition Lab trusted a checkbox
 
-**Fixed. Refusal of an unsaved Set passed in [real Live](step-1-live.md#ce-06-to-ce-09-in-real-live). Refusal of a saved original rests on tests.** Composition Lab's apply needed the working-copy confirmation but never checked the open Set. A ticked box allowed writes to an original or unsaved Set. It now uses the same name check as arrangement, before it creates a job.
+**Fixed. Refusal of an unsaved Set and of a saved Set not named as a working copy passed in [real Live](step-1-live.md#browser-chat-original-set-and-a-real-mcp-client).** Composition Lab's apply needed the working-copy confirmation but never checked the open Set. A ticked box allowed writes to an original or unsaved Set. It now uses the same name check as arrangement, before it creates a job.
 
 - Test: `test_apply_refuses_any_set_that_is_not_a_saved_working_copy` in [`tests/test_composition.py`](../tests/test_composition.py), commit `b577c52`. It gave nine failures before the fix and passes now.
 - Fix: `81c1fa6`.
 
 ## CE-09 · Sample tools trusted a checkbox
 
-**Fixed. Refusal of an unsaved Set passed in [real Live](step-1-live.md#ce-06-to-ce-09-in-real-live). Refusal of a saved original rests on tests.** Range reservation, sample import, smart import, audio to MIDI and transient slicing had the same weakness as CE-08. All five now check the Set's name. Analysis that writes nothing still works on any Set.
+**Fixed. Refusal of an unsaved Set and of a saved Set not named as a working copy passed in [real Live](step-1-live.md#browser-chat-original-set-and-a-real-mcp-client) for sample import and the shared audio-to-MIDI and slicing write. Range reservation and smart import rest on tests.** Range reservation, sample import, smart import, audio to MIDI and transient slicing had the same weakness as CE-08. All five now check the Set's name. Analysis that writes nothing still works on any Set.
 
 - Test: `test_every_write_refuses_a_set_that_is_not_a_saved_working_copy` in [`tests/test_samples.py`](../tests/test_samples.py). It gave 14 failures across 20 cases before the fix and passes now.
+
+## CE-10 · The chat reply can miscount its own list
+
+**Open, cosmetic.** On the real page, "Set tempo to 126 bpm and create a deep house bassline in A minor for 4 bars" replied "Drafted 3 action(s)" above a list of four changes. The list, the queued command and Live all agreed on four. The reply text is written before the tempo change is added.
+
+## CE-11 · Theory spelled keys with the wrong letters
+
+**Fixed.** F# minor was shown with Gb, Ab and Db. 21 of the 30 standard keys had at least one wrong name. Each scale now uses one letter per note.
+
+- Test: [`tests/test_music_theory.py`](../tests/test_music_theory.py) covers all 30 major and minor keys, sharp and flat, plus enharmonic roots, modes and chords. It gave 24 failures before the fix, in `de7b608`.
+- Fix: `5c6f170`.
+
+## CE-12 · An empty API key does not stop a paid chat call
+
+**Open.** The app loads `.env.local` over the environment, so starting it with `OPENAI_API_KEY=` still uses the key in that file. The browser check avoided this by running an export of the repository without `.env.local`.
 
 ## Reproduction and totals
 

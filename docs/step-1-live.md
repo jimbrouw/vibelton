@@ -71,10 +71,31 @@ No code branches on that event, but the app's activity list shows it, so a faile
 | Chat | A draft queued nothing. Apply made exactly the two listed changes. A repeat, a stale draft and an unsupported action were refused. |
 
 - Chat was checked through its review module, not the server or the browser page, to avoid a paid planner call.
-- Refusing a saved original Set was not tried in Live. It rests on tests.
+- Refusing a saved original Set was not tried in this run. It [passed later](#browser-chat-original-set-and-a-real-mcp-client).
 - MIDI routing retries still log several plain `error` events before the final one. Only the final one carries the command ID.
 
 The earlier disposable Set was saved when Live quit on 23 December, so its file now holds the test tracks and the clipboard text. Live had kept the blank version in its Backup folder with the original checksum. These checks used a new copy of that backup, and its file is unchanged. The saved file also records the track activators as Jim reported them: `1-MIDI` on, `Step1 Dup` off, `Step1 Dup Copy` on.
+
+Jim approved deleting that earlier Set. Its whole project folder was deleted on 23 December, after confirming that the blank version exists separately. 1,504 project and state files were then checked and none holds the text. The text does remain in local Claude, T3 and Codex chat histories, because it was a chat message. Those were not touched. Time Machine, media and archive files were not searched.
+
+## Browser chat, original Set and a real MCP client
+
+23 December, Live 12.3.2, same bridge. New rows in the [raw evidence](step-1-live-evidence.jsonl) use the stages `original`, `device_names` and `undo_arm`.
+
+| Check | Result |
+|---|---|
+| Saved Set not named as a working copy | A disposable blank copy. Chat, Production, Composition Lab, sample import and the shared audio-to-MIDI and slicing write all refused. Nothing was queued. Live and the file were unchanged. |
+| Control names on real devices | Shown for Operator, Wavetable and Drift. Hidden for a factory drum rack with named macros and for Apple's AUDelay plug-in. |
+| Chat through the page | Preview queued nothing, and Apply stayed disabled until the box was ticked. Apply sent one command. Live then showed 126 BPM, one new track, one instrument and a 16-note clip in A minor. The eight existing tracks were unchanged. |
+| Stale draft on the page | Refused with "Not sent. Live project state changed". Tempo unchanged. |
+| Claude Code 2.1.355 | Connected with the command in the [guide](mcp.md) and called all seven tools. The test job came back `verified`. Nothing was queued. |
+
+- The first `original` run stopped at its own connection check, before trying anything. Live pauses its heartbeat for several seconds after a Set opens. The repeat passed.
+- The refusal lives in the Vibelton app. The Remote Script does not check the Set's name, so anything writing straight to the command queue bypasses it.
+- Production rollback on an original Set still rests on tests.
+- The page ran from a clean export with no `.env.local`, on its own port, with a test-only data folder. Jim's uncommitted Taste work was not part of it.
+- For the Claude Code session, the guide's command had one addition, a test-only data folder, so no real job history was shown. The unmodified command was only checked for connecting. File and shell tools were off. The registration was removed afterwards.
+- The raw tool results were searched for every name in the Set. No track, clip, device, Set, macro or plug-in name appeared, and no internal ID.
 
 ## Still open
 

@@ -528,7 +528,52 @@ def device_names():
                parameters=len(shown[name]["parameters"]))
 
 
-STAGES = {f.__name__: f for f in (insertion, collision, duplicate, occupied, device, parameters, snapped, role_tracks, arrangement, lab, outcomes, chat, unsaved, original, device_names)}
+EARLIER, PANNED, SYNTH = "4-Audio", "2-MIDI", "MCP Operator"
+
+
+def undo_values(state):
+    synth = track(state, SYNTH)
+    return {"earlier_pan": round(track(state, EARLIER)["mixer"]["pan"], 4), "batch_pan": round(track(state, PANNED)["mixer"]["pan"], 4),
+            "batch_algorithm": next(p["value"] for p in synth["devices"][0]["parameters"] if p["name"] == "Algorithm")}
+
+
+def undo_arm():
+    """One unrelated edit, then one job with two edits. After this, nothing may write to Live before the Undo."""
+    state = steady(live())
+    mix = lambda s, name, pan: {"type": "set_track_mixer", "target_track_id": track(s, name)["id"], "values": {"pan": pan}}
+    make = lambda actions: execute(production.create_plan({"intent": "single undo test", "snapshot_name": "single undo test", "actions": actions}))
+    start = undo_values(state)
+    _job, _state = run_job(make([mix(state, EARLIER, 0.5)]), "the unrelated earlier edit")
+    before = steady(live())
+    algorithm = next(p for p in track(before, SYNTH)["devices"][0]["parameters"] if p["name"] == "Algorithm")
+    _job, _state = run_job(make([mix(before, PANNED, -0.25), {"type": "set_device_parameter", "target_track_id": track(before, SYNTH)["id"],
+                                 "device_index": 0, "parameter_index": algorithm["index"], "value": 5.0}]), "two edits in one job")
+    after = steady(live())
+    log("armed", start=start, before_batch=undo_values(before), after_batch=undo_values(after))
+    expect("the batch changed both targets and left the earlier edit", undo_values(after) == {"earlier_pan": 0.5, "batch_pan": -0.25, "batch_algorithm": 5.0}
+           and undo_values(before) == {**start, "earlier_pan": 0.5})
+    (Path(ARGS.out) / "undo.json").write_text(json.dumps({"start": start, "before": before, "after": after}))
+
+
+def undo_watch():
+    """Wait for the person at the computer to press Undo once, then say exactly what it changed. Writes nothing to Live."""
+    saved = json.loads((Path(ARGS.out) / "undo.json").read_text())
+    armed, deadline = saved["after"], time.time() + 7000
+    size = queue.COMMANDS_FILE.stat().st_size
+    expect("Live still shows the batch", shape(live()) == shape(armed))
+    while shape(live(timeout=600)) == shape(armed):
+        if time.time() > deadline:
+            raise Mismatch("No Undo seen")
+        time.sleep(0.3)
+    state = steady(live(), seconds=6.0)
+    now, before, after = (undo_values(s) for s in (state, saved["before"], armed))
+    log("undo", before_batch=before, after_batch=after, after_undo=now, restored=[k for k in now if now[k] != after[k]],
+        not_restored=[k for k in now if k.startswith("batch") and now[k] != before[k]])
+    expect("no command was sent while waiting", queue.COMMANDS_FILE.stat().st_size == size)
+    expect("one Undo restored the whole Set to just before the batch, keeping the earlier edit", shape(state) == shape(saved["before"]))
+
+
+STAGES = {f.__name__: f for f in (insertion, collision, duplicate, occupied, device, parameters, snapped, role_tracks, arrangement, lab, outcomes, chat, unsaved, original, device_names, undo_arm, undo_watch)}
 
 
 def main():

@@ -1,4 +1,4 @@
-# Vibelton status · 22 December 2026
+# Vibelton status · 23 December 2026
 
 ## Done
 
@@ -20,26 +20,32 @@
 - Live restarted on 23 December with the new script. CE-06 to CE-09 [passed in real Live](docs/step-1-live.md#ce-06-to-ce-09-in-real-live). The clipboard text has left `state.json`.
 - Built the [read-only MCP server](docs/mcp.md) with the seven approved tools. No SDK or install. The process disables its own queue, file writes and cloud planner. A final review found two false `verified` cases, missing markers and readings older than the job. Both are fixed with tests. The tests caught 19 of 19 deliberate faults. In real Live it reported a placed clip as `verified` and a refused job as `failed`, with no file changed.
 - Deleted the seven test files that held the clipboard text.
+- Deleted the first disposable Set and its project folder with Jim's approval. No project or state file checked still holds the clipboard text. Local chat histories do. See the [Live record](docs/step-1-live.md).
+- Fixed theory spelling in `5c6f170`. 21 of 30 standard keys were wrong, and all 30 are now tested.
+- MCP now names the controls of Ableton's own devices only (`5916bd5`). Rack, plug-in, Max for Live and unknown devices stay unnamed. The tests caught 8 of 8 deliberate leaks.
+- Passed in [real Live](docs/step-1-live.md#browser-chat-original-set-and-a-real-mcp-client): original-Set refusal, chat through the page, and a real Claude Code session using all seven tools.
+- Full suites before the last test-driver and document changes: 591 Python tests in the working tree, 560 in a clean export, 20 JavaScript. All pass.
 
 ## In progress
 
-- Nothing. Next is the native single-undo proof in real Live, once Jim agrees to the test.
+- **Single undo.** Staged in the disposable Set: one earlier edit (`4-Audio` pan 50R), then one job with two edits (`2-MIDI` pan 25L, Operator Algorithm 0 to 5). A watcher records what one Undo changes. Jim has to press Cmd+Z, because this session cannot send keys to Live. The bridge has no undo grouping, so this may fail.
 
 ## Blocked or awaiting a decision
 
-- **Jim:** the first disposable Set was saved when Live quit, so its file holds the clipboard text. Delete that Set, or keep it? Nothing has been deleted.
-- **Jim:** connect Codex or Claude Code with the command in [docs/mcp.md](docs/mcp.md). No real client has connected yet.
-- **Jim:** should assistants see parameter names? They are hidden under the approved boundary, which makes `set_device_parameter` previews hard to use.
-- Before MCP writes: separate approval, and native single undo proven in real Live.
+- **Jim:** press Cmd+Z once in Live for the test above. Write nothing else to Live first.
+- If single undo fails, the fix needs a Remote Script change, a new backup and Jim's approval to install it.
+- MCP writes need Jim's separate approval after single undo passes. Not started.
 
 ## Handover notes
 
-- `theory_card` spells F# minor with flats (Gb, Ab, Db). The fault is in `vibelton/music_theory.py`, predates the MCP work and also affects the app. Not fixed.
 - `fix/popout-button` holds 35 working-tree entries that predate this work. Commit by explicit path. `vibelton/server.py` imports untracked `taste` and `als_corpus`, so do not commit it alone.
-- Port 8765 belongs to another app. `.env.local` can hold an API key and the server loads it, so chat may make a paid call. The Live driver avoids both.
+- Port 8765 belongs to another app. `.env.local` can hold an API key and overrides the environment, so chat may make a paid call even with an empty key set. Run a clean export to avoid it.
+- Keep both script backups in `~/.vibelton/bridge-backups` (`20261222T154734Z`, `20261222T161213Z`) until Jim says delete.
+- Noticed, not fixed: the dark minor progression i–VI–iv–V gives a minor v chord. CE-10 and CE-12 are open in the [counterexample log](docs/step-1-counterexamples.md).
 
 ## Decisions
 
-- Jim chose hybrid MCP on 22 December. Keep deterministic local planning and optional API access. The read-only MCP server is built but not registered with any client. No write tools exist.
+- Jim chose hybrid MCP on 22 December. Keep deterministic local planning and optional API access. The read-only MCP server is built and tested with Claude Code, but not left registered with any client. No write tools exist.
+- Assistants may see control names of Ableton's own devices, never rack macro or plug-in names. Jim's decision, 23 December.
 - Distinguish a queued request, handler completion, verified readback and human listening. Existing evidence shows they can diverge.
 - A permanently unreadable parameter needs inspection. Never infer successful restoration from a queue acknowledgement or a mix/device undo notice.
