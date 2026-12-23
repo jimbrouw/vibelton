@@ -1,0 +1,73 @@
+.mcp-approvals {
+  display: grid;
+  gap: 12px;
+  width: min(1440px, calc(100% - 28px));
+  margin: 14px auto 0;
+}
+
+.mcp-approvals[hidden] {
+  display: none;
+}
+
+.mcp-card {
+  border: 1px solid var(--accent-2);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 16px 18px;
+}
+
+.mcp-card h2 {
+  margin: 0 0 6px;
+}
+
+.mcp-card ul {
+  margin: 10px 0;
+  padding-left: 20px;
+  line-height: 1.6;
+}
+
+.mcp-card li {
+  overflow-wrap: anywhere;
+}
+
+.mcp-set,
+.mcp-status {
+  margin: 0;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+
+.mcp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.mcp-hold {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mcp-hold:disabled {
+  opacity: 0.45;
+}
+
+.mcp-hold::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+.mcp-hold.holding.filling::after {
+  transform: scaleX(1);
+  transition: transform var(--hold, 1.5s) linear;
+}

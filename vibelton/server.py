@@ -48,6 +48,7 @@ from .queue import current_state, ensure_queue, recent_events, write_event
 from . import arrangements
 from . import chat_review
 from . import composition_service
+from . import mcp_requests
 from . import production
 from . import samples
 from . import errors
@@ -105,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": "Forbidden host"}, status=403)
             return False
         if mutating:
-            small = self.path.split("?", 1)[0] in ("/api/chat", "/api/chat/apply", "/api/feedback", "/api/theory", "/api/device/hello")
+            small = self.path.split("?", 1)[0] in ("/api/chat", "/api/chat/apply", "/api/mcp/hold", "/api/mcp/approve", "/api/mcp/reject", "/api/feedback", "/api/theory", "/api/device/hello")
             if security.body_too_large(self.headers.get("Content-Length"), small=small):
                 self.send_json({"error": "Request body is too large"}, status=413)
                 return False
@@ -286,6 +287,12 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/status":
             self.send_json({"state": current_state(), "events": recent_events()})
             return
+        if parsed.path == "/api/mcp/requests":
+            try:
+                self.send_json(mcp_requests.overview())
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                self.send_json({"error": str(exc)}, status=400)
+            return
         if parsed.path == "/api/versions":
             self.send_json(versions.collect(current_state(), loaded=versions.loaded_device()))
             return
@@ -435,6 +442,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/chat/apply":
             self.handle_chat_apply()
             return
+        if self.path in ("/api/mcp/hold", "/api/mcp/approve", "/api/mcp/reject"):
+            self.handle_mcp_request()
+            return
         if self.path == "/api/feedback":
             self.handle_feedback()
             return
@@ -491,6 +501,17 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Apply request is empty or too large")
             self.send_json(chat_review.apply(json.loads(self.rfile.read(length).decode("utf-8"))))
         except Exception as exc:
+            self.send_json({"error": str(exc), "explanation": errors.explain(str(exc))}, status=400)
+
+    def handle_mcp_request(self) -> None:
+        """A person holding, approving or rejecting what an assistant asked for."""
+        handler = {"hold": mcp_requests.begin_hold, "approve": mcp_requests.approve, "reject": mcp_requests.reject}[self.path.rsplit("/", 1)[1]]
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 4096:
+                raise ValueError("Request is empty or too large")
+            self.send_json(handler(json.loads(self.rfile.read(length).decode("utf-8"))))
+        except (ValueError, KeyError, TypeError, OSError) as exc:
             self.send_json({"error": str(exc), "explanation": errors.explain(str(exc))}, status=400)
 
     def handle_feedback(self) -> None:

@@ -122,6 +122,16 @@ class ServerSecurityTests(unittest.TestCase):
         self.assertIn("explanation", data)
         self.assertNotIn("Traceback", body.decode())
 
+    def test_an_assistant_request_can_only_be_answered_with_the_token(self):
+        for action in ("hold", "approve", "reject"):
+            status, _, _ = self.call("POST", "/api/mcp/" + action, {})
+            self.assertEqual(403, status, action)
+            status, _, body = self.call("POST", "/api/mcp/" + action, {}, {security.TOKEN_HEADER: self.token})
+            self.assertEqual((400, True), (status, "must contain only" in json.loads(body)["error"]), action)
+        with patch("vibelton.production.ROOT", Path(self.tmp.name) / "production"):
+            status, _, body = self.call("GET", "/api/mcp/requests")
+        self.assertEqual((200, []), (status, json.loads(body)["requests"]))
+
     def test_versions_endpoint_is_readable_and_the_device_hello_needs_the_token(self):
         status, _, body = self.call("GET", "/api/versions")
         self.assertEqual(200, status)

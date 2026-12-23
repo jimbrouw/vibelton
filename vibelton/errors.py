@@ -48,6 +48,8 @@ CATALOGUE: list[tuple[str, str, str, str, str]] = [
      "Something already sits where Vibelton wanted to place a clip.", "Scaffold again for a fresh plan, or undo the earlier scaffold."),
     ("source_changed", r"source is missing, ambiguous, or changed|Expected arrangement copy is missing or changed", "A clip changed",
      "A loop Vibelton relies on was moved, edited or deleted.", "Leave the loops untouched, or undo and scaffold again."),
+    ("undo_step_open", r"undo step", "Undo may reverse too much", "Live did not close Vibelton's undo step, so one Undo may also reverse other edits.",
+     "Check the values in Live. Save the working copy and restart Live before making more changes with Vibelton."),
     ("readback_mismatch", r"readback did not (match|reach)|fingerprint changed after placement",
      "Live didn't confirm the change", "Vibelton placed clips but Live's readback didn't match the plan exactly.", "Check the Arrangement, then undo if anything looks wrong."),
     ("rollback_inexact", r"did not restore the exact original state", "Undo didn't restore everything",
