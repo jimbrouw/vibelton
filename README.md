@@ -139,7 +139,7 @@ Tests cover planning, theory, local APIs, samples, analysis, Composition Lab, Pr
 
 - Mix and device undo notices can appear before Live confirms rollback. Check the actual job and the values in Live.
 - Stock-instrument loading depends on Ableton's browser search API and local library contents. One real-Live check loaded Operator on the intended track only. Other instruments are unverified.
-- Each command logs one final event: `command_complete` or `error`. This is tested on fake Live objects and still needs a real-Live check. `command_complete` means the bridge finished, not that the result was verified. Use the job status and check Live.
+- Each command logs one final event: `command_complete` or `error`. Checked in real Live on 23 December. `command_complete` means the bridge finished, not that the result was verified. Use the job status and check Live.
 - Unsupported device insertion fails the command before dispatch. The bridge reports an error with the command ID.
 - Arrangement copy requires `duplicate_clip_to_arrangement` on the target track. See the dated results below.
 - [Unverified] Listening-panel results have not been collected yet.

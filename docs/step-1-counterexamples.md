@@ -28,7 +28,7 @@ These results use in-memory Live objects and isolated queues. The [Live run](ste
 
 ## CE-06 · A failed job can still log completion
 
-**Fixed in code, real-Live check pending.** A Production handler that reported failure through its callback returned normally, so the command logged `command_complete` while the execution file said `Failed`. The cause was wider than first recorded:
+**Fixed, and passed in [real Live](step-1-live.md#ce-06-to-ce-09-in-real-live).** A Production handler that reported failure through its callback returned normally, so the command logged `command_complete` while the execution file said `Failed`. The cause was wider than first recorded:
 
 - 11 callback-style job kinds could fail and still complete.
 - Instrument loading, MIDI routing, playhead moves, playback and an empty Arrangement copy logged a problem and then completed.
@@ -41,7 +41,7 @@ Each command now logs one final event, `command_complete` or `error`, after its 
 
 ## CE-07 · Chat queued changes without review
 
-**Fixed in code, real-Live check pending.** `/api/chat` sent the planner's actions straight to the command queue. It asked for no review or confirmation and did not check which Set was open.
+**Fixed, and passed in [real Live](step-1-live.md#ce-06-to-ce-09-in-real-live).** `/api/chat` sent the planner's actions straight to the command queue. It asked for no review or confirmation and did not check which Set was open.
 
 A chat message now returns a draft. Apply queues that stored draft once, and only if all of these hold:
 
@@ -57,11 +57,16 @@ If the queue write fails, the draft becomes uncertain and cannot be resent. Draf
 
 ## CE-08 · Composition Lab trusted a checkbox
 
-**Fixed in code, real-Live check pending.** Composition Lab's apply needed the working-copy confirmation but never checked the open Set. A ticked box allowed writes to an original or unsaved Set. It now uses the same name check as arrangement, before it creates a job.
+**Fixed. Refusal of an unsaved Set passed in [real Live](step-1-live.md#ce-06-to-ce-09-in-real-live). Refusal of a saved original rests on tests.** Composition Lab's apply needed the working-copy confirmation but never checked the open Set. A ticked box allowed writes to an original or unsaved Set. It now uses the same name check as arrangement, before it creates a job.
 
 - Test: `test_apply_refuses_any_set_that_is_not_a_saved_working_copy` in [`tests/test_composition.py`](../tests/test_composition.py), commit `b577c52`. It gave nine failures before the fix and passes now.
 - Fix: `81c1fa6`.
-- Not covered: sample import, audio to MIDI and transient slicing in `vibelton/samples.py` have the same weakness and are unchanged.
+
+## CE-09 · Sample tools trusted a checkbox
+
+**Fixed. Refusal of an unsaved Set passed in [real Live](step-1-live.md#ce-06-to-ce-09-in-real-live). Refusal of a saved original rests on tests.** Range reservation, sample import, smart import, audio to MIDI and transient slicing had the same weakness as CE-08. All five now check the Set's name. Analysis that writes nothing still works on any Set.
+
+- Test: `test_every_write_refuses_a_set_that_is_not_a_saved_working_copy` in [`tests/test_samples.py`](../tests/test_samples.py). It gave 14 failures across 20 cases before the fix and passes now.
 
 ## Reproduction and totals
 

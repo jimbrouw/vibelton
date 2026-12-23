@@ -51,11 +51,30 @@ The first arrangement attempt stopped with `Live project state changed` and wrot
 
 ### CE-06 · A failed job can still log completion
 
-> Fixed in `45b88a1` and installed. The real-Live check is pending. See [CE-06](step-1-counterexamples.md#ce-06--a-failed-job-can-still-log-completion). The text below describes the bridge that ran these checks.
+> Fixed in `45b88a1`, installed and [passed in real Live](#ce-06-to-ce-09-in-real-live). See [CE-06](step-1-counterexamples.md#ce-06--a-failed-job-can-still-log-completion). The text below describes the bridge that ran these checks.
 
 Reproduced on fakes only. Several Production handlers (Session scenes, drum split, Session-to-Arrangement, Arrangement copies, locator probe and templates) report failure through a callback and return normally. The execution file then says `Failed` or `Partial failure`, and the command still logs `command_complete`. One handler was reproduced. The rest come from reading the code, as do the stock and VST instrument loaders, which log a load failure and then complete. The parameter and Composition paths raise and are not affected.
 
 No code branches on that event, but the app's activity list shows it, so a failed job can appear there as “Executed 1 action(s)”. Read results from the execution file, as `job_status` does.
+
+## CE-06 to CE-09 in real Live
+
+23 December, Live 12.3.2, bridge `2026-12-22-command-outcome-1`. Every check passed with no mismatch. The [raw evidence](step-1-live-evidence.jsonl) holds these rows under the stages `unsaved`, `outcomes` and `chat`.
+
+| Check | Result on readback |
+|---|---|
+| Unsaved Set | Chat, Composition Lab, sample import and the shared audio-to-MIDI and slicing write were refused. Nothing was queued. |
+| Failed job | A copy onto an occupied beat gave `Failed`, one error, no completion and no change. |
+| Deferred job | The cue probe ran for 0.8 seconds. One completion followed its finish and no cue was left. |
+| Missing instrument, impossible MIDI route, empty copy | One final error each. The exported Set was unchanged. |
+| Playback | Start and stop gave one completion each. |
+| Chat | A draft queued nothing. Apply made exactly the two listed changes. A repeat, a stale draft and an unsupported action were refused. |
+
+- Chat was checked through its review module, not the server or the browser page, to avoid a paid planner call.
+- Refusing a saved original Set was not tried in Live. It rests on tests.
+- MIDI routing retries still log several plain `error` events before the final one. Only the final one carries the command ID.
+
+The earlier disposable Set was saved when Live quit on 23 December, so its file now holds the test tracks and the clipboard text. Live had kept the blank version in its Backup folder with the original checksum. These checks used a new copy of that backup, and its file is unchanged. The saved file also records the track activators as Jim reported them: `1-MIDI` on, `Step1 Dup` off, `Step1 Dup Copy` on.
 
 ## Still open
 
@@ -65,5 +84,3 @@ No code branches on that event, but the app's activity list shows it, so a faile
 - **Fractional values on wide ranges.** Readback allows a difference of 0.000001 and Live appears to store 32-bit values, so a request like 77.7 on a 0–100 control would probably be rejected and restored. Not tested.
 - **Metre markers and visible placement.** Both need Live's UI. Markers were not inserted, so Composition stays at `Applied`, not `Verified`.
 - **Audio, listening and native single undo.** Not tested. Single undo must be proven in real Live before any MCP write tool exists.
-
-The Set was not saved. Its file still has SHA-256 `18b41b4fb8f4`. Close it without saving after the mute check, because the open session still holds the clipboard text as a track name.

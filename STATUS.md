@@ -16,19 +16,18 @@
 - CE-08 fixed in `81c1fa6`. Composition Lab refuses a Set that is not a named working copy. Failing test in `b577c52`.
 - CE-07 fixed in `61b6015`. Chat drafts changes and only Apply queues them, with the same working-copy, session and revision checks as Production. Built by a Sonnet 5.6 delegate and reviewed here. All 542 Python and 20 JavaScript tests pass in the working tree, and 511 Python tests in a clean export of the commit.
 - During that work the delegate's scratch script briefly overwrote the real `~/.vibelton/state.json` with fake data. Live rewrote it within moments. Nothing was queued, and the event log has no entries from it.
+- CE-09 fixed with Jim's approval: sample range, import, smart import, audio to MIDI and slicing now need a named working copy. All 544 Python tests pass.
+- Live restarted on 23 December with the new script. CE-06 to CE-09 [passed in real Live](docs/step-1-live.md#ce-06-to-ce-09-in-real-live). The clipboard text has left `state.json`.
 - Deleted the seven test files that held the clipboard text.
 
 ## In progress
 
-- Real-Live check of CE-06, CE-07 and CE-08. The driver stages `outcomes`, `chat` and `unsaved` are ready and wait for Live to restart.
+- Read-only MCP server: `live_status`, `theory_card`, `plan_local`, `composition_compile`, `preview_batch`, `job_status`, `preview_rollback`. No write tools.
 
 ## Blocked or awaiting a decision
 
-- **Jim:** quit Live and choose Don't Save. At 16:13 UTC the disposable Set was still open in session `96f6952d` with 11 tracks. Until Live restarts, the old script stays loaded and the clipboard text stays in `~/.vibelton/state.json`.
-- Then check the clipboard text has left `state.json`, reopen the disposable Set, and run `outcomes` then `chat` from `scripts/live_step1_probe.py` with `--out output/step1/live2` and the new session ID. Run `unsaved` with `--set ""` if Live opens an untitled Set first.
-- Report to Jim after CE-06, CE-07 and CE-08. Read-only MCP follows.
+- **Jim:** the first disposable Set was saved when Live quit, so its file holds the clipboard text. Delete that Set, or keep it? Nothing has been deleted.
 - Before MCP writes: separate approval, and native single undo proven in real Live.
-- Found while fixing CE-08, not yet approved: sample import, audio to MIDI and transient slicing also trust the confirmation flag without checking the Set's name.
 
 ## Handover notes
 

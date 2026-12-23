@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-Live probes for the Step 1 safety fixes and CE-06 to CE-08, run through the bridge queue only.
+"""Real-Live probes for the Step 1 safety fixes and CE-06 to CE-09, run through the bridge queue only.
 
 Writes to one named disposable Set and refuses anything else. Each stage logs its expected result before
 sending, stops at the first mismatch and never resends. Plans, jobs and revisions go under --out, so the
@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from vibelton import chat_review, composition, composition_service, production, queue, working_copy  # noqa: E402
+from vibelton import chat_review, composition, composition_service, production, queue, samples, working_copy  # noqa: E402
 
 ARGS = None
 KNOWN = {"1-MIDI", "3-Audio", "4-Audio"}
@@ -462,7 +462,7 @@ def chat():
 
 
 def unsaved():
-    """CE-07 and CE-08 on an untitled Set (--set ""). Sends nothing to Live."""
+    """CE-07 to CE-09 on an untitled Set (--set ""). Sends nothing to Live."""
     state = queue.current_state()
     expect("Live is connected with an unsaved Set", state.get("connected") and time.time() - state["updated_at"] < 5
            and not state.get("set_path") and state["session_id"] == ARGS.session)
@@ -475,6 +475,12 @@ def unsaved():
     saved = composition_service.save({"base_revision": composition_service.get_revision()["revision"], "composition": doc})
     nothing_queued("Composition Lab apply is refused", lambda: composition_service.apply(
         {"revision": saved["revision"], "working_copy_confirmed": True}), "unsaved")
+    nothing_queued("sample import is refused", lambda: samples.import_shuffled_slot(
+        {"path": "unused.wav", "track_id": "auto", "working_copy_confirmed": True}), "unsaved")
+    # Audio to MIDI and slicing both write through this one function, after their analysis.
+    nothing_queued("audio to MIDI and slicing are refused", lambda: samples._maybe_queue_midi_to_live(
+        {"target_track_id": target["id"], "working_copy_confirmed": True},
+        [{"pitch": 60, "start": 0, "duration": 1, "velocity": 90}], "CE-09", 120.0), "unsaved")
 
 
 STAGES = {f.__name__: f for f in (insertion, collision, duplicate, occupied, device, parameters, snapped, role_tracks, arrangement, lab, outcomes, chat, unsaved)}
@@ -495,6 +501,7 @@ def main():
     if ARGS.stage in done:
         raise SystemExit("Stage already attempted (%s); not repeating it" % done[ARGS.stage])
     production.ROOT, composition_service.ROOT = out / "production", out / "compositions"
+    samples.ROOT, samples.REGIONS = out / "samples", out / "regions"
     done[ARGS.stage] = "started"
     ledger.write_text(json.dumps(done))
     try:
