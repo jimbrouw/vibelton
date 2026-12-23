@@ -83,6 +83,16 @@ If the queue write fails, the draft becomes uncertain and cannot be resent. Draf
 
 **Open.** The app loads `.env.local` over the environment, so starting it with `OPENAI_API_KEY=` still uses the key in that file. The browser check avoided this by running an export of the repository without `.env.local`.
 
+## CE-13 · One Undo reversed several separate jobs
+
+**Fixed in the repo, not installed, not proven in Live.** In Live 12.3.2 four Production jobs ran one after another, seconds apart. One Undo reversed all four. An earlier attempt with two jobs did the same. Live merges a script's mixer and parameter writes into one undo step unless the script opens a step for each job.
+
+The risk is that undoing the last job also removes earlier work. Whether edits made by hand can be merged in the same way was not tested. Vibelton's own rollback restores recorded values and is not affected.
+
+- Test: `test_each_parameter_job_is_its_own_undo_step` and five more in [`tests/test_production_bridge.py`](../tests/test_production_bridge.py), commit `8570a60`. Four of the six failed before the fix. The other two guard limits that already held.
+- Fix: `27923cd`. Each mixer or parameter job opens one step and always closes it. The execution file records `undo_grouped`.
+- Limits: arrangement, Session, drum split, sample, Composition Lab and chat changes are not grouped. Most of them finish over several ticks, and a step left open would also swallow the user's own edits.
+
 ## Reproduction and totals
 
 The first command ran 11 tests at `3e565b9` with 23 failing subtests across eight methods. Three controls passed. The additional missing-original case failed with `ValueError not raised` at `121a140`. At `58d4ea4` the first two commands cover 23 passing tests including the new cases.

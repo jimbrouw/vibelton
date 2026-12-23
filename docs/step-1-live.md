@@ -97,6 +97,17 @@ Jim approved deleting that earlier Set. Its whole project folder was deleted on 
 - For the Claude Code session, the guide's command had one addition, a test-only data folder, so no real job history was shown. The unmodified command was only checked for connecting. File and shell tools were off. The registration was removed afterwards.
 - The raw tool results were searched for every name in the Set. No track, clip, device, Set, macro or plug-in name appeared, and no internal ID.
 
+## Single undo: failed
+
+23 December, bridge `2026-12-22-command-outcome-1`. Jim pressed Undo in the disposable Set. The driver read Live before and after and sent nothing in between.
+
+| Attempt | Before Undo | After Undo |
+|---|---|---|
+| 15:54 | One earlier pan job, then one job with a pan and Operator Algorithm | All of it reversed |
+| 16:08 | Three earlier pan jobs, then the same two-edit job | All four jobs reversed in one reading |
+
+Both edits of the last job were restored exactly, but the earlier jobs should have survived. Nothing else the bridge exports changed. Two quick presses would have left two of the three earlier jobs, so the second attempt rules that out. The bridge exports about once a second. See [CE-13](step-1-counterexamples.md#ce-13--one-undo-reversed-several-separate-jobs).
+
 ## Still open
 
 - **Mute.** Closed by observation. The bridge does not export mute, so Jim looked: `1-MIDI` on, `Step1 Dup` off, `Step1 Dup Copy` on, as expected. No tool can read this back.
@@ -104,4 +115,5 @@ Jim approved deleting that earlier Set. Its whole project folder was deleted on 
 - **Restoring after a rejected write.** Live may have moved the value and been restored, or ignored the request. The evidence cannot tell these apart. Changed-then-restored and refused restores rest on fakes.
 - **Fractional values on wide ranges.** Readback allows a difference of 0.000001 and Live appears to store 32-bit values, so a request like 77.7 on a 0–100 control would probably be rejected and restored. Not tested.
 - **Metre markers and visible placement.** Both need Live's UI. Markers were not inserted, so Composition stays at `Applied`, not `Verified`.
-- **Audio, listening and native single undo.** Not tested. Single undo must be proven in real Live before any MCP write tool exists.
+- **Audio and listening.** Not tested.
+- **Native single undo.** Failed, as above. It must pass in real Live before any MCP write tool exists.

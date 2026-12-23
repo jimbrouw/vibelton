@@ -2,36 +2,26 @@
 
 ## Handoff
 
-**Written 23 December 2026, 15:47 GMT.** Every claim here was true then and may have moved on. Check the branch, Live's session and the installed script before acting.
+**Written 23 December 2026, about 16:20 GMT.** Every claim here was true then and may have moved on. Check the branch, Live's session and the installed script before acting.
 
-**Goal:** a local copilot for Ableton Live that Codex or Claude Code can use through MCP. Order agreed with Jim: safety fixes, read-only MCP, then MCP writes. The first two are done. Single undo is the last proof needed before asking about writes.
+**Goal:** a local copilot for Ableton Live that Codex or Claude Code can use through MCP. Order agreed with Jim: safety fixes, read-only MCP, then MCP writes. The first two are done.
 
 **State when written**
 
-- Branch `fix/popout-button`, all work committed locally, nothing pushed, no pull request opened. 35 other working-tree entries are Jim's own.
-- All four installed Remote Script files match the repo.
-- Live was open on the disposable `Step1 Outcomes vibelton-working-copy.als`, session `3d1d791b-cc53-4d49-8ff2-edb431d9e4af`, started 15:46. The saved file is blank, so the test devices and edits from the morning are gone. Nothing has been sent to this session.
-- No Vibelton server or watcher was running, and no MCP client is registered.
+- **Single undo failed in real Live.** One Undo reversed four separate jobs. See [CE-13](docs/step-1-counterexamples.md#ce-13--one-undo-reversed-several-separate-jobs).
+- A fix is committed in `27923cd` but **not installed**. The repo now differs from the installed script in `Vibelton.py` and `composition_bridge.py` only.
+- All 597 Python tests pass in the working tree. A clean export and the JavaScript tests were not rerun for this change.
+- Branch `fix/popout-button`, committed locally, nothing pushed. 35 other working-tree entries are Jim's own.
+- Live had the disposable Set open, with unsaved test devices.
 
-**Next step: the single-undo test.** Jim approved it in the disposable copy only.
+**Next step: needs Jim's approval.** Install the two files, then repeat the undo test.
 
-1. Check that Live still has that Set and read its current session ID from `~/.vibelton/state.json`. Live pauses its heartbeat for several seconds after opening a Set.
-2. Run these stages in order, with the same new output folder. Each stage runs once per folder.
+1. Back up the installed Vibelton folder to a new dated folder in `~/.vibelton/bridge-backups` and verify it.
+2. Copy only the two files while Live is closed, then compare all four with the repo. Jim reopens Live on the disposable Set.
+3. Run `device_names`, `undo_arm` and `undo_watch` from `scripts/live_step1_probe.py`, in that order, with `--set`, the new `--session` and a new `--out` folder. Run the watcher in the background and ask Jim for one Cmd+Z.
+4. A pass means both edits of the last job return and all three earlier jobs survive. It covers pan and device parameters only.
 
-   ```sh
-   SET="$PWD/output/step1/Step1 Outcomes vibelton-working-copy Project/Step1 Outcomes vibelton-working-copy.als"
-   python3 scripts/live_step1_probe.py --set "$SET" --session <id> --out output/step1/live5 device_names
-   python3 scripts/live_step1_probe.py --set "$SET" --session <id> --out output/step1/live5 undo_arm
-   python3 scripts/live_step1_probe.py --set "$SET" --session <id> --out output/step1/live5 undo_watch
-   ```
-
-3. Run `undo_watch` in the background, then ask Jim to click Live's main window, press Cmd+Z once and leave Live alone for 15 seconds. The morning's session had no permission to send keys to Live. The watcher gives up after about 1 hour 55 minutes, or if Live is closed. `undo.json` in the output folder allows a later comparison if nothing else changed.
-4. Report exactly what one undo restored and what it did not. A pass covers only the action types tested, which are pan and a device parameter.
-5. Add the evidence rows to `docs/step-1-live-evidence.jsonl`, then update the Live record and this file.
-
-**If it passes:** stop and ask Jim separately before building any MCP write.
-
-**If it fails:** the likely fix is grouping each job with `begin_undo_step` and `end_undo_step`. Both names are in Live's program file, but neither has been tried. Write the change and failing tests in the repo only. Show Jim the diff and get fresh approval before a backup and install, because the earlier install approvals are used up.
+**If it passes:** stop and ask Jim separately before building any MCP write. **If it fails:** report it and restore the backup.
 
 **Limits that still apply**
 
@@ -42,9 +32,9 @@
 
 **Suggested skills**
 
-- `tdd` if the undo grouping has to be written.
+- `tdd` if the undo grouping has to change.
 - `diagnosing-bugs` if one undo restores something unexpected.
-- `code-review` before asking Jim to approve a Remote Script change.
+- `code-review` before asking Jim to approve any further Remote Script change.
 - `security-review` before any MCP write tool is offered, once Jim has approved building one.
 
 ## Done
@@ -75,11 +65,11 @@
 
 ## In progress
 
-- **Single undo, first attempt did not pass.** On 23 December at 15:54 an Undo in the disposable Set restored both edits of the test job, but also reversed an earlier, separate job that should have survived. Everything else in the Set was unchanged. Either one Undo covers several jobs, or Undo was pressed twice within about a second. The first watcher kept only the final state, so it could not tell. Restaged at once with three earlier jobs and a log of every state, in `output/step1/live6`: all three gone means merged jobs, two left means a double press. Waiting for Cmd+Z.
+- Nothing. The undo fix is waiting for approval to install.
 
 ## Blocked or awaiting a decision
 
-- **Jim:** press Cmd+Z once when the test is staged.
+- **Jim:** approve installing the undo fix (two files, new backup, Live restart).
 - **Jim:** separate approval for MCP writes, after single undo passes. Not started.
 
 ## Handover notes
