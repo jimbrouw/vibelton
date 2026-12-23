@@ -461,29 +461,51 @@ def chat():
     expect("no refused draft reached Live", live(after=time.time())["tempo"] == 122.0)
 
 
-def unsaved():
-    """CE-07 to CE-09 on an untitled Set (--set ""). Sends nothing to Live."""
-    state = queue.current_state()
-    expect("Live is connected with an unsaved Set", state.get("connected") and time.time() - state["updated_at"] < 5
-           and not state.get("set_path") and state["session_id"] == ARGS.session)
+def refuse_everything(state, contains):
+    """Every app entry point that writes must refuse, and nothing may be queued."""
     draft = chat_review.draft([{"type": "set_tempo", "bpm": 140}], "x")
-    nothing_queued("chat apply is refused", confirm(draft), "unsaved")
+    nothing_queued("chat apply is refused", confirm(draft), contains)
     target = next(t for t in tracks(state) if t["name"].endswith("MIDI"))
+    plan = production.create_plan({"intent": "refusal check", "snapshot_name": "refusal check", "actions": [
+        {"type": "set_track_mixer", "target_track_id": target["id"], "values": {"pan": 0.25}}]})
+    nothing_queued("Production apply is refused", execute(plan), contains)
     doc = composition.default_document()
     doc["assignments"]["motif"] = {"id": target["id"], "name": target["name"], "session_id": state["session_id"]}
     doc["sections"] = [dict(doc["sections"][0], active_parts=["motif"])]
     saved = composition_service.save({"base_revision": composition_service.get_revision()["revision"], "composition": doc})
     nothing_queued("Composition Lab apply is refused", lambda: composition_service.apply(
-        {"revision": saved["revision"], "working_copy_confirmed": True}), "unsaved")
+        {"revision": saved["revision"], "working_copy_confirmed": True}), contains)
     nothing_queued("sample import is refused", lambda: samples.import_shuffled_slot(
-        {"path": "unused.wav", "track_id": "auto", "working_copy_confirmed": True}), "unsaved")
+        {"path": "unused.wav", "track_id": "auto", "working_copy_confirmed": True}), contains)
     # Audio to MIDI and slicing both write through this one function, after their analysis.
     nothing_queued("audio to MIDI and slicing are refused", lambda: samples._maybe_queue_midi_to_live(
         {"target_track_id": target["id"], "working_copy_confirmed": True},
-        [{"pitch": 60, "start": 0, "duration": 1, "velocity": 90}], "CE-09", 120.0), "unsaved")
+        [{"pitch": 60, "start": 0, "duration": 1, "velocity": 90}], "CE-09", 120.0), contains)
 
 
-STAGES = {f.__name__: f for f in (insertion, collision, duplicate, occupied, device, parameters, snapped, role_tracks, arrangement, lab, outcomes, chat, unsaved)}
+def unsaved():
+    """CE-07 to CE-09 on an untitled Set (--set ""). Sends nothing to Live."""
+    state = queue.current_state()
+    expect("Live is connected with an unsaved Set", state.get("connected") and time.time() - state["updated_at"] < 5
+           and not state.get("set_path") and state["session_id"] == ARGS.session)
+    refuse_everything(state, "unsaved")
+
+
+def original():
+    """A saved Set whose name does not mark it as a working copy: use a disposable copy. Sends nothing to Live."""
+    state = queue.current_state()
+    expect("Live is connected with a saved Set that is not named as a working copy", state.get("connected")
+           and time.time() - state["updated_at"] < 5 and state["session_id"] == ARGS.session and state.get("set_path") == ARGS.set
+           and working_copy.check(state["set_path"])["reason"] == "original_set")
+    file_before = hashlib.sha256(Path(ARGS.set).read_bytes()).hexdigest()
+    refuse_everything(state, "does not look like a working copy")
+    time.sleep(3)
+    after = queue.current_state()
+    expect("Live and the Set file are unchanged", after["updated_at"] > state["updated_at"] and shape(after) == shape(state)
+           and after["tempo"] == state["tempo"] and hashlib.sha256(Path(ARGS.set).read_bytes()).hexdigest() == file_before)
+
+
+STAGES = {f.__name__: f for f in (insertion, collision, duplicate, occupied, device, parameters, snapped, role_tracks, arrangement, lab, outcomes, chat, unsaved, original)}
 
 
 def main():

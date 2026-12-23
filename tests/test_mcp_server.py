@@ -214,7 +214,7 @@ class ParameterNameTest(ToolCase):
 
     # Racks (macros), plug-ins, Max devices, and anything this version does not recognise.
     HIDDEN = ("InstrumentGroupDevice", "DrumGroupDevice", "AudioEffectGroupDevice", "MidiEffectGroupDevice", "PluginDevice", "AuPluginDevice",
-              "MxDeviceInstrument", "MxDeviceAudioEffect", "MxDeviceMidiEffect", "ProxyAudioEffectDevice", "SomethingNew", "autofilter2",
+              "MxDeviceInstrument", "MxDeviceAudioEffect", "MxDeviceMidiEffect", "MidiCcControl", "ProxyAudioEffectDevice", "SomethingNew", "autofilter2",
               "AutoFilter2 ", "", None, 7, ["AutoFilter2"], {"AutoFilter2": 1})
 
     def device(self, class_name, name="Filter Freq") -> dict:
