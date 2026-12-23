@@ -11,6 +11,7 @@ import time
 import uuid
 from pathlib import Path
 from . import queue
+from . import working_copy
 from .composition_service import read, write
 
 SAMPLE_ROOT = Path.home() / 'Music' / 'LOOP PACKS'
@@ -402,6 +403,7 @@ def reserve_region(payload):
             raise ValueError('Resolve Arrangement readback before reserving a range')
         if payload.get('working_copy_confirmed') is not True or not payload.get('expected_set_path') or payload['expected_set_path'] != state.get('set_path'):
             raise ValueError('Confirm the active named working copy')
+        working_copy.require(state.get('set_path'))
         if payload.get('session_id') != state['session_id'] or payload.get('source_revision') != state['production']['revision']:
             raise ValueError('Session or material changed; inspect again')
         start = finite(payload.get('start_beat'), 0, 1576800, 'range start')
@@ -432,6 +434,7 @@ def apply(payload):
             raise ValueError('Confirm a separate named working copy first')
         if not payload.get('expected_set_path') or payload['expected_set_path'] != state.get('set_path'):
             raise ValueError('Active Set path does not match the working copy')
+        working_copy.require(state.get('set_path'))
         project = state['production']
         if payload.get('session_id') != state['session_id'] or payload.get('source_revision') != project['revision']:
             raise ValueError('Live session or material changed; inspect again')
@@ -526,6 +529,7 @@ def import_shuffled_slot(payload: dict) -> dict:
             raise ValueError('Live heartbeat is stale or disconnected')
         if payload.get('working_copy_confirmed') is not True:
             raise ValueError('Confirm a separate named working copy first')
+        working_copy.require(state.get('set_path'))
 
         project = state.get('production') or {}
         tracks = project.get('tracks') or []
@@ -665,6 +669,7 @@ def _maybe_queue_midi_to_live(
     state = queue.current_state() or {}
     if not state.get('connected') or time.time() - (state.get('updated_at') or 0) > 10:
         raise ValueError('Live heartbeat is stale or disconnected')
+    working_copy.require(state.get('set_path'))
     if 'composition_v1' not in (state.get('capabilities') or []):
         raise ValueError('Updated composition bridge must be loaded before placing MIDI clips')
     if not _arrangement_readable(state):
