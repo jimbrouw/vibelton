@@ -209,6 +209,85 @@ class PreviewBatchTest(ToolCase):
             self.assertEqual(code, self.preview({"type": "apply_arrangement_copies", "plan_id": plan["id"]})["changes"][0]["problem"]["code"])
 
 
+class ParameterNameTest(ToolCase):
+    """Ableton's own control names may be shown. Names the user or a plug-in maker chose may not."""
+
+    # Racks (macros), plug-ins, Max devices, and anything this version does not recognise.
+    HIDDEN = ("InstrumentGroupDevice", "DrumGroupDevice", "AudioEffectGroupDevice", "MidiEffectGroupDevice", "PluginDevice", "AuPluginDevice",
+              "MxDeviceInstrument", "MxDeviceAudioEffect", "MxDeviceMidiEffect", "ProxyAudioEffectDevice", "SomethingNew", "autofilter2",
+              "AutoFilter2 ", "", None, 7, ["AutoFilter2"], {"AutoFilter2": 1})
+
+    def device(self, class_name, name="Filter Freq") -> dict:
+        """The device's own label is always private: people rename devices."""
+        return {"name": SECRET + " device", "class_name": class_name, "parameters": [
+            {"index": 0, "name": name, "value": .5, "min": 0.0, "max": 1.0, "is_quantized": False},
+            {"index": 1, "name": name, "value": 2.0, "min": 0.0, "max": 5.0, "is_quantized": True}]}
+
+    def use(self, *devices) -> None:
+        self.state = live_state()
+        self.state["production"]["tracks"][0]["devices"] = list(devices)
+
+    def change(self, value=.75, device=0, parameter=0) -> dict:
+        return {"type": "set_device_parameter", "track_id": self.track(), "device_index": device, "parameter_index": parameter, "value": value}
+
+    def job_on_device(self, status="Applied", device=0) -> str:
+        entry = lambda v: {"type": "set_device_parameter", "target_track_id": "bass-id", "device_index": device, "parameter_index": 0, "value": v}
+        job_id = self.job([entry(.75)], {"status": status, "session_id": "session", "completed_actions": 1, "before": [entry(.5)],
+                                         "after": [entry(.75)], "post_revision": "after", "error": SECRET + " macro could not be set"})
+        self.state["production"]["tracks"][0]["devices"][device]["parameters"][0]["value"] = .75
+        self.state["production"]["revision"] = "after"
+        return job_id
+
+    def test_names_of_abletons_own_controls_are_shown(self) -> None:
+        for class_name in ("AutoFilter2", "Eq8", "Compressor2", "Operator", "OriginalSimpler", "InstrumentVector", "MidiArpeggiator", "StereoGain"):
+            self.use(self.device(class_name))
+            device = self.call("live_status")["tracks"][0]["devices"][0]
+            self.assertIs(True, device["names_shown"], class_name)
+            self.assertEqual({"parameter_index": 0, "name": "Filter Freq", "value": .5, "min": 0.0, "max": 1.0, "stepped": False},
+                             device["parameters"][0])
+            self.assertEqual("Filter Freq", self.preview(self.change())["changes"][0]["parameter_name"])
+
+    def test_macro_plugin_and_unknown_names_never_leave_in_any_response(self) -> None:
+        # ToolCase.call fails on any response, refusal included, that holds a SECRET name.
+        for class_name in self.HIDDEN:
+            with self.subTest(class_name=class_name):
+                self.use(self.device("AutoFilter2"), self.device(class_name, SECRET + " macro"))
+                replies = [self.call("live_status")]
+                device = replies[0]["tracks"][0]["devices"][1]
+                self.assertIs(False, device["names_shown"])
+                self.assertEqual({"parameter_index", "value", "min", "max", "stepped"}, set(device["parameters"][0]))
+                for change in (self.change(device=1), self.change(9, 1), self.change(2.5, 1, 1), self.change(device=1, parameter=9), self.change(device=5)):
+                    replies.append(self.preview(change))
+                    self.assertNotIn("parameter_name", replies[-1]["changes"][0])
+                replies.append(self.preview(self.change(device=1), self.change(device=1)))    # the duplicate is refused
+                replies.append(self.call("preview_batch", snapshot_id="s_old", actions=[self.change(device=1)]))
+                for status in ("Applied", "Failed", "Partial failure"):
+                    self.state["production"]["revision"] = "before"
+                    job_id = self.job_on_device(status, device=1)
+                    replies += [self.call("job_status", job_id=job_id), self.call("preview_rollback", job_id=job_id)]
+                replies += [self.call("theory_card", root="A", mode="minor"), self.call("plan_local", brief="Write a dark bass line in F minor"),
+                            self.call("composition_compile", revision=99)]
+                for private in ("GroupDevice", "PluginDevice", "MxDevice", "SomethingNew", "ProxyAudio", "macro"):
+                    self.assertNotIn(private, json.dumps(replies))
+
+    def test_a_macro_is_hidden_even_when_it_is_named_like_an_ableton_control(self) -> None:
+        self.use(self.device("InstrumentGroupDevice", "Filter Freq"))
+        self.assertNotIn("Filter Freq", json.dumps([self.call("live_status"), self.preview(self.change())]))
+
+    def test_job_status_and_rollback_carry_no_names_at_all(self) -> None:
+        self.use(self.device("AutoFilter2"))
+        job_id = self.job_on_device()
+        self.assertNotIn("Filter Freq", json.dumps([self.call("job_status", job_id=job_id), self.call("preview_rollback", job_id=job_id)]))
+
+    def test_racks_plugins_and_max_devices_are_not_on_the_list(self) -> None:
+        for class_name in mcp_tools.ABLETON_DEVICES:
+            self.assertNotRegex(class_name, r"Group|Plugin|Plug-?in|^Mx|Proxy|Vst|Au[A-Z]")
+
+    def test_a_name_that_is_not_text_is_left_out(self) -> None:
+        self.use(self.device("AutoFilter2", {SECRET: SECRET}))
+        self.assertNotIn("name", self.call("live_status")["tracks"][0]["devices"][0]["parameters"][0])
+
+
 class JobStatusTest(ToolCase):
     def test_verified_needs_a_fresh_matching_reading(self) -> None:
         job_id = self.pan_job()
