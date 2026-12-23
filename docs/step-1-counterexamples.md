@@ -85,7 +85,7 @@ If the queue write fails, the draft becomes uncertain and cannot be resent. Draf
 
 ## CE-13 · One Undo reversed several separate jobs
 
-**Fix installed, not yet proven in Live.** In Live 12.3.2 four Production jobs ran one after another, seconds apart. One Undo reversed all four. An earlier attempt with two jobs did the same. Live merges a script's mixer and parameter writes into one undo step unless the script opens a step for each job.
+**Fixed. The fix [passed in real Live](step-1-live.md#single-undo-failed-then-passed-with-the-fix) for pan and a device parameter.** In Live 12.3.2 four Production jobs ran one after another, seconds apart. One Undo reversed all four. An earlier attempt with two jobs did the same. Live merges a script's mixer and parameter writes into one undo step unless the script opens a step for each job.
 
 The risk is that undoing the last job also removes earlier work. Whether edits made by hand can be merged in the same way was not tested. Vibelton's own rollback restores recorded values and is not affected.
 

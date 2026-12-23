@@ -2,22 +2,19 @@
 
 ## Handoff
 
-**Written 23 December 2026, about 16:20 GMT.** Every claim here was true then and may have moved on. Check the branch, Live's session and the installed script before acting.
+**Written 23 December 2026, about 16:20 GMT, updated after the undo test passed.** Every claim here was true then and may have moved on. Check the branch, Live's session and the installed script before acting.
 
 **Goal:** a local copilot for Ableton Live that Codex or Claude Code can use through MCP. Order agreed with Jim: safety fixes, read-only MCP, then MCP writes. The first two are done.
 
 **State when written**
 
-- **Single undo failed in real Live.** One Undo reversed four separate jobs. See [CE-13](docs/step-1-counterexamples.md#ce-13--one-undo-reversed-several-separate-jobs).
-- The fix (`27923cd`) was approved and installed on 23 December at 16:12 GMT. Backup: `~/.vibelton/bridge-backups/20261223T161201Z/Vibelton`. All four installed files match the repo, and no other script changed. Live loaded `2026-12-23-undo-step-1`.
-- The undo test is staged again with the fix, evidence in `output/step1/live7`. It waits for Jim's Cmd+Z.
-- All 597 Python tests pass in the working tree. A clean export and the JavaScript tests were not rerun for this change.
+- **Single undo passed in real Live** at 16:15 with bridge `2026-12-23-undo-step-1`, for one job with a pan and a device parameter. Three earlier jobs survived. Before the fix, one Undo reversed all four. See [CE-13](docs/step-1-counterexamples.md#ce-13--one-undo-reversed-several-separate-jobs).
+- The fix is `27923cd`. All four installed files match the repo. Backup: `~/.vibelton/bridge-backups/20261223T161201Z/Vibelton`.
+- Tests with the fix: 597 Python in the working tree, 566 Python and 19 JavaScript in a clean export. All pass.
 - Branch `fix/popout-button`, committed locally, nothing pushed. 35 other working-tree entries are Jim's own.
 - Live had the disposable Set open, with unsaved test devices.
 
-**Next step:** read the result in `output/step1/live7/evidence.jsonl`. A pass means both edits of the last job return and all three earlier jobs survive. It covers pan and device parameters only. If Live was closed first, stage it again with a new session ID and output folder.
-
-**If it passes:** stop and ask Jim separately before building any MCP write. **If it fails:** report it and restore the backup.
+**Next step: stop and ask Jim.** The agreed gates are met: single undo passed and a real client connected cleanly. MCP writes still need his separate approval, and nothing has been built. Tempo and arrangement copies are in the write design but have no proven single undo.
 
 **Limits that still apply**
 
@@ -61,12 +58,11 @@
 
 ## In progress
 
-- Single-undo test with the installed fix.
+- Nothing.
 
 ## Blocked or awaiting a decision
 
-- **Jim:** press Cmd+Z once for that test.
-- **Jim:** separate approval for MCP writes, after single undo passes. Not started.
+- **Jim:** separate approval for MCP writes, and for which actions. Not started.
 
 ## Handover notes
 

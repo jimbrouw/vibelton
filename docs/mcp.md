@@ -58,4 +58,4 @@ This covers the Vibelton tools only. Your assistant may have its own access to f
 - Control names can reveal which Ableton device is on a track. In that session Claude recognised Operator, Wavetable and Drift, although device names are never sent.
 - Only the first 16 controls of a device are listed, and the result does not say when there are more.
 - The list of Ableton's own devices was taken from Live 12.3.2. A device added in a later version stays unnamed until it is added to the list.
-- One native Undo for a whole batch has not been proven in Live. That has to happen before any tool that writes.
+- One native Undo for a whole job is proven in Live for pan and a device parameter only. Tempo and arrangement copies are not grouped or tested, so `preview_batch` still reports `single_undo_unverified`.

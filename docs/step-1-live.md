@@ -97,7 +97,7 @@ Jim approved deleting that earlier Set. Its whole project folder was deleted on 
 - For the Claude Code session, the guide's command had one addition, a test-only data folder, so no real job history was shown. The unmodified command was only checked for connecting. File and shell tools were off. The registration was removed afterwards.
 - The raw tool results were searched for every name in the Set. No track, clip, device, Set, macro or plug-in name appeared, and no internal ID.
 
-## Single undo: failed
+## Single undo: failed, then passed with the fix
 
 23 December, bridge `2026-12-22-command-outcome-1`. Jim pressed Undo in the disposable Set. The driver read Live before and after and sent nothing in between.
 
@@ -108,6 +108,12 @@ Jim approved deleting that earlier Set. Its whole project folder was deleted on 
 
 Both edits of the last job were restored exactly, but the earlier jobs should have survived. Nothing else the bridge exports changed. Two quick presses would have left two of the three earlier jobs, so the second attempt rules that out. The bridge exports about once a second. See [CE-13](step-1-counterexamples.md#ce-13--one-undo-reversed-several-separate-jobs).
 
+With Jim's approval the fix was installed at 16:12 as bridge `2026-12-23-undo-step-1`. The installed folder was first backed up to `~/.vibelton/bridge-backups/20261223T161201Z/Vibelton` and checked. SHA-256 prefixes: `Vibelton.py` d842f6b59f33 to a3fbec220286, `composition_bridge.py` 181b53c0d484 to 8a6b955d2672. The other two files and all other control surface scripts were unchanged.
+
+| Attempt | Before Undo | After one Undo |
+|---|---|---|
+| 16:15 | The same three earlier jobs and two-edit job | `2-MIDI` pan and Operator Algorithm back to their originals. All three earlier jobs kept. The exported Set equals the state just before the last job. |
+
 ## Still open
 
 - **Mute.** Closed by observation. The bridge does not export mute, so Jim looked: `1-MIDI` on, `Step1 Dup` off, `Step1 Dup Copy` on, as expected. No tool can read this back.
@@ -116,4 +122,4 @@ Both edits of the last job were restored exactly, but the earlier jobs should ha
 - **Fractional values on wide ranges.** Readback allows a difference of 0.000001 and Live appears to store 32-bit values, so a request like 77.7 on a 0–100 control would probably be rejected and restored. Not tested.
 - **Metre markers and visible placement.** Both need Live's UI. Markers were not inserted, so Composition stays at `Applied`, not `Verified`.
 - **Audio and listening.** Not tested.
-- **Native single undo.** Failed, as above. It must pass in real Live before any MCP write tool exists.
+- **Native single undo beyond pan and device parameters.** Tempo, clips, tracks, arrangement copies, Composition Lab and chat are not grouped. Volume and sends use the same path but were not tried. Edits made by hand next to a Vibelton job were not tested either.
