@@ -3,7 +3,7 @@
     {
       "name": "live_status",
       "title": "Live status",
-      "description": "Check whether Ableton Live is connected and list what can be targeted: opaque track IDs, a guessed role, pan, and device and parameter indexes with their current value and range. Call this first. Returns a snapshot_id for preview_batch. Never returns track, clip, Set or file names. Changes nothing.",
+      "description": "Check whether Ableton Live is connected and list what can be targeted: opaque track IDs, a guessed role, pan, and device and parameter indexes with their current value and range. Names the controls of Ableton's own devices, such as Filter Freq; rack macros, plug-ins and Max devices have names_shown false. Call this first. Returns a snapshot_id for preview_batch. Never returns track, clip, Set, device, macro, plug-in or file names. Changes nothing.",
       "inputSchema": {
         "type": "object",
         "properties": {},

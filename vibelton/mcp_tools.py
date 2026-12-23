@@ -4,8 +4,9 @@ Rules every tool follows:
 
 * Nothing here can queue a command, write a file or call a cloud planner. ``seal`` also disables those
   functions for the whole server process.
-* A client may forward results to its AI provider, so results hold only opaque IDs, numbers and fixed
-  words. Never a track, clip, section or Set name, a path, a note or a raw error message.
+* A client may forward results to its AI provider, so results hold only opaque IDs, numbers, fixed words
+  and the control names of Ableton's own devices. Never a track, clip, section, Set or device name, a rack
+  macro or plug-in control name, a path, a note or a raw error message.
 * A result says "verified" only when the bridge's latest reading of Live was taken after the job finished
   and shows everything the job asked for.
 """
@@ -33,6 +34,17 @@ MAX_LISTED = 64
 MAX_RECENT_JOBS = 5
 BLOCKED = ["write_tools_not_enabled", "single_undo_unverified"]
 ROLES = frozenset(composition.ROLES)
+# Class names of Ableton's own devices, whose control names are the same for everyone. Racks, plug-ins and
+# Max devices are left out because the user or a third party named their controls. So is anything unknown.
+# Source: the presets and control-surface scripts shipped with Live 12.3.2.
+ABLETON_DEVICES = frozenset("""
+    Amp AutoFilter AutoFilter2 AutoPan AutoPan2 AutoShift BeatRepeat Cabinet ChannelEq Chorus Chorus2 Collision
+    Compressor2 Corpus Delay Drift DrumBuss DrumCell Echo Eq8 Erosion FilterDelay FilterEQ3 Flanger FrequencyShifter
+    Gate GlueCompressor GrainDelay Hybrid InstrumentImpulse InstrumentMeld InstrumentVector Limiter Looper LoungeLizard
+    MidiArpeggiator MidiChord MidiNoteLength MidiPitcher MidiRandom MidiScale MidiVelocity MultiSampler
+    MultibandDynamics Operator OriginalSimpler Overdrive Pedal Phaser PhaserNew Redux Redux2 Resonator Reverb Roar
+    Saturator Shifter Spectral SpectrumAnalyzer StereoGain StringStudio Transmute Tube UltraAnalog Vinyl Vocoder
+""".split())
 EMPTY_VERDICT = {"live_now_checked": False, "matches_live_now": None}
 
 
@@ -119,6 +131,17 @@ def _parameter(track: dict[str, Any], device_index: int, parameter_index: int) -
     return next((p for p in _parameters(track, device_index) if p["index"] == parameter_index), None)
 
 
+def _names_shown(track: dict[str, Any], device_index: int) -> bool:
+    class_name = track["devices"][device_index].get("class_name")
+    return isinstance(class_name, str) and class_name in ABLETON_DEVICES
+
+
+def _control_name(track: dict[str, Any], device_index: int, param: dict[str, Any], key: str) -> dict[str, str]:
+    """The control's name under ``key``, or nothing. The only place a name read from Live may leave."""
+    name = param.get("name")
+    return {key: name} if isinstance(name, str) and _names_shown(track, device_index) else {}
+
+
 def _same(a: Any, b: Any) -> bool:
     if isinstance(a, list) and isinstance(b, list):
         return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
@@ -148,8 +171,8 @@ def live_status() -> dict[str, Any]:
         return {**result, "live": "unavailable", "snapshot_id": None, "problem": {"code": exc.code, "message": str(exc)}}
     tracks = []
     for position, track in enumerate(live["tracks"], 1):
-        devices = [{"device_index": index, "parameters": [
-            {"parameter_index": p["index"], "value": _number(p.get("value")), "min": _number(p.get("min")),
+        devices = [{"device_index": index, "names_shown": _names_shown(track, index), "parameters": [
+            {"parameter_index": p["index"], **_control_name(track, index, p, "name"), "value": _number(p.get("value")), "min": _number(p.get("min")),
              "max": _number(p.get("max")), "stepped": bool(p.get("is_quantized"))} for p in _parameters(track, index)]}
             for index in range(len(track.get("devices") or []))]
         tracks.append({
@@ -257,7 +280,7 @@ def _preview_action(action: dict[str, Any], state: dict[str, Any], live: dict[st
         raise ToolError("unknown_track", "That track ID is not in the current snapshot")
     track = next(t for t in live["tracks"] if t["id"] == real)
     if kind == "set_track_mixer":
-        now, wanted = _number((track.get("mixer") or {}).get("pan")), action["pan"]
+        now, wanted, named = _number((track.get("mixer") or {}).get("pan")), action["pan"], {}
         if now is None:
             raise ToolError("value_not_readable", "Live does not report that value, so it could not be restored")
         internal = {"type": kind, "target_track_id": real, "values": {"pan": wanted}}
@@ -272,6 +295,7 @@ def _preview_action(action: dict[str, Any], state: dict[str, Any], live: dict[st
             raise ToolError("out_of_range", "That value is outside the parameter's range")
         if param.get("is_quantized") and not float(wanted).is_integer():
             raise ToolError("stepped_parameter", "That parameter moves in whole steps, so Live would not hold this value")
+        named = _control_name(track, action["device_index"], param, "parameter_name")
         internal = {"type": kind, "target_track_id": real, "device_index": action["device_index"],
                     "parameter_index": action["parameter_index"], "value": wanted}
     try:
@@ -280,7 +304,7 @@ def _preview_action(action: dict[str, Any], state: dict[str, Any], live: dict[st
         raise _safe_error(exc) from None
     # Live stores 32-bit values. The bridge rejects a write whose readback is further than TOLERANCE away.
     held = abs(struct.unpack("f", struct.pack("f", wanted))[0] - wanted) <= TOLERANCE
-    return {"now": now, "requested": wanted, "warnings": [] if held else ["live_may_round_this_value_and_reject_it"]}
+    return {**named, "now": now, "requested": wanted, "warnings": [] if held else ["live_may_round_this_value_and_reject_it"]}
 
 
 def _target(action: dict[str, Any]) -> tuple[Any, ...]:

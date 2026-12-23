@@ -29,7 +29,9 @@ Your assistant starts and stops the server. Keep Live open with the Vibelton con
 
 The server runs on your computer and makes no network requests. Your assistant may send tool results to its AI provider under your plan.
 
-Results contain temporary IDs, numbers, fixed words and Vibelton job IDs. They never contain audio, files, notes, paths, or the names of your Set, tracks, clips, sections, devices or parameters. A track's likely role, such as Bass, is guessed from its name on your computer. Only the role is sent.
+Results contain temporary IDs, numbers, fixed words, Vibelton job IDs and the control names of Ableton's own devices, such as Filter Freq. Those names are the same for every Live user.
+
+They never contain audio, files, notes, paths, or the names of your Set, tracks, clips, sections or devices. The controls of racks, plug-ins, Max for Live devices and any device this version does not recognise are listed without names, marked `names_shown: false`. A track's likely role, such as Bass, is guessed from its name on your computer. Only the role is sent.
 
 This covers the Vibelton tools only. Your assistant may have its own access to files and commands.
 
@@ -53,5 +55,5 @@ This covers the Vibelton tools only. Your assistant may have its own access to f
 ## Not proven yet
 
 - The protocol was tested with scripted clients using the current version (2026-07-28) and the older handshake. No real Codex or Claude Code session has connected yet.
-- Parameter names are hidden, so an assistant sees that a control exists but not which one it is.
+- The list of Ableton's own devices was taken from Live 12.3.2. A device added in a later version stays unnamed until it is added to the list.
 - One native Undo for a whole batch has not been proven in Live. That has to happen before any tool that writes.
