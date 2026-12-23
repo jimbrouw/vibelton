@@ -1,4 +1,5 @@
 import json
+import shutil
 import tempfile
 import threading
 import time
@@ -31,7 +32,7 @@ class SampleTests(unittest.TestCase):
         p = patch.object(samples,'EXTRA_SAMPLE_ROOTS',(self.extra,)); p.start(); self.addCleanup(p.stop)
         p = patch.object(samples.queue,'QUEUE_DIR',root/'queue'); p.start(); self.addCleanup(p.stop)
         self.state = {'connected':True,'updated_at':time.time(),'capabilities':['audio_import_v1'],
-                      'session_id':'session','set_path':'/sets/Working.als','arrangement_readable':True,
+                      'session_id':'session','set_path':'/sets/Working vibelton-working-copy.als','arrangement_readable':True,
                       'arrangement_end':16,'scene_count':1,
                       'production':{'arrangement_readable':True,'revision':'before',
                                     'tracks':[{'id':'audio','name':'Break','type':'audio','audio_import_supported':True}]}}
@@ -40,7 +41,7 @@ class SampleTests(unittest.TestCase):
         def enqueue(actions,source):
             self.commands.extend(actions); return {'id':'command'}
         p = patch.object(samples.queue,'enqueue',side_effect=enqueue); p.start(); self.addCleanup(p.stop)
-        self.payload = {'session_id':'session','source_revision':'before','expected_set_path':'/sets/Working.als',
+        self.payload = {'session_id':'session','source_revision':'before','expected_set_path':'/sets/Working vibelton-working-copy.als',
                         'working_copy_confirmed':True,'path':str(self.wav),'track_id':'audio',
                         'scene_index':1,'name':'Prototype break','settings':{'warping':True},'arrangement_beat':24,'source_bpm':170}
 
@@ -94,6 +95,45 @@ class SampleTests(unittest.TestCase):
                           ('working_copy_confirmed',False),('scene_index',0),('arrangement_beat',8),('track_id','unknown')]:
             with self.subTest(key=key):
                 with self.assertRaises(ValueError): samples.apply({**self.payload,key:value})
+        self.assertEqual([],self.commands)
+
+    def test_every_write_refuses_a_set_that_is_not_a_saved_working_copy(self):
+        """CE-09: the confirmation tick alone must not allow writes to an original or unsaved Set."""
+        self.state['capabilities'] = ['audio_import_v1', 'composition_v1']
+        self.state['production']['tracks'].append({'id':'midi','name':'Lead','type':'midi','is_group':False})
+        external = self.extra/'Modern_170.wav'; external.write_bytes(self.wav.read_bytes())
+        note = [{'pitch':60,'start':0,'duration':1,'velocity':90}]
+        place = {'path':str(self.wav),'target_track_id':'midi','working_copy_confirmed':True}
+        for name,set_path in [('original','/sets/My Song.als'),('unsaved',''),('missing',None),
+                              ('name only in the folder','/vibelton-working-copy/My Song.als')]:
+            self.state['set_path'] = set_path
+            region = {'session_id':'session','source_revision':'before','expected_set_path':set_path,
+                      'working_copy_confirmed':True,'start_beat':24,'length_beats':16}
+            for label,call in [
+                ('reserve range', lambda: samples.reserve_region(region)),
+                ('import', lambda: samples.apply({**self.payload,'path':str(external),'expected_set_path':set_path})),
+                ('smart import', lambda: samples.import_shuffled_slot({'path':str(external),'track_id':'audio','working_copy_confirmed':True})),
+                ('audio to MIDI', lambda: samples.audio_to_midi(place)),
+                ('slicing', lambda: samples.slice_transients(place)),
+            ]:
+                with self.subTest(set=name,write=label), \
+                     patch('vibelton.audio_intelligence.transcribe_audio_to_midi',return_value={'notes':note}), \
+                     patch('vibelton.audio_intelligence.slice_loop_transients',return_value={'midi_notes':note}):
+                    self.commands.clear()
+                    shutil.rmtree(self.library/'.vibelton-imports',ignore_errors=True)
+                    for old in [*samples.ROOT.glob('*.json'),*samples.REGIONS.glob('*.json')]: old.unlink()
+                    with self.assertRaisesRegex(ValueError,'working copy'): call()
+                    self.assertEqual([],self.commands)
+                    self.assertEqual([],list(samples.ROOT.glob('*.json')))
+                    self.assertEqual([],list(samples.REGIONS.glob('*.json')))
+                    self.assertFalse((self.library/'.vibelton-imports').exists())
+
+    def test_analysis_without_a_write_still_works_on_any_set(self):
+        self.state['set_path'] = '/sets/My Song.als'
+        with patch('vibelton.audio_intelligence.transcribe_audio_to_midi',return_value={'notes':[]}), \
+             patch('vibelton.audio_intelligence.slice_loop_transients',return_value={'midi_notes':[]}):
+            self.assertEqual({'notes':[]},samples.audio_to_midi({'path':str(self.wav)}))
+            self.assertEqual({'midi_notes':[]},samples.slice_transients({'path':str(self.wav)}))
         self.assertEqual([],self.commands)
 
     def test_unreadable_arrangement_and_unsupported_bridge_never_enqueue(self):

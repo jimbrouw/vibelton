@@ -44,7 +44,9 @@ def scan_vst_folder(extra_path: str | None = None) -> list[str]:
 from .actions import infer_key
 from .music_theory import producer_theory_card
 from .planner import plan
-from .queue import current_state, enqueue, ensure_queue, recent_events, write_event
+from .queue import current_state, ensure_queue, recent_events, write_event
+from . import arrangements
+from . import chat_review
 from . import composition_service
 from . import production
 from . import samples
@@ -103,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": "Forbidden host"}, status=403)
             return False
         if mutating:
-            small = self.path.split("?", 1)[0] in ("/api/chat", "/api/feedback", "/api/theory", "/api/device/hello")
+            small = self.path.split("?", 1)[0] in ("/api/chat", "/api/chat/apply", "/api/feedback", "/api/theory", "/api/device/hello")
             if security.body_too_large(self.headers.get("Content-Length"), small=small):
                 self.send_json({"error": "Request body is too large"}, status=413)
                 return False
@@ -221,6 +223,10 @@ class Handler(BaseHTTPRequestHandler):
                     result = production.overview()
                 elif parsed.path == '/api/production/working-copy':
                     result = production.working_copy_status()
+                elif parsed.path == '/api/production/arranger-selection':
+                    result = production.arranger_selection()
+                elif parsed.path == '/api/production/genres':
+                    result = arrangements.genre_catalogue()
                 elif parsed.path == '/api/production/scaffold-sections':
                     query_params = parse_qs(parsed.query)
                     result = production.scaffold_sections(query_params.get('genre', ['House'])[0],
@@ -360,6 +366,8 @@ class Handler(BaseHTTPRequestHandler):
                         'rollback': production.rollback, 'analyse': lambda _payload: production.analyse(),
                         'locator-probe': production.probe_locators,
                         'role-memory': production.save_role_memory,
+                        'arranger-selection': production.save_arranger_selection,
+                        'drum-split-plan': production.create_drum_split_plan,
                         'arrangement-options': production.create_house_arrangement_options,
                         'arrangement-selection': production.select_house_arrangement,
                         'arrangement-execution-plan': production.create_house_arrangement_execution_plan,
@@ -424,6 +432,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/chat":
             self.handle_chat()
             return
+        if self.path == "/api/chat/apply":
+            self.handle_chat_apply()
+            return
         if self.path == "/api/feedback":
             self.handle_feedback()
             return
@@ -466,10 +477,21 @@ class Handler(BaseHTTPRequestHandler):
             # vst_map: dict mapping role → plugin name (e.g. {"pad": "Serum2"})
             vst_map = payload.get("vst_map", {})
             action_plan = plan(message, vst_map=vst_map)
-            command = enqueue(action_plan["actions"])
-            self.send_json({"reply": action_plan["reply"], "command": command, "events": recent_events()})
+            # Draft only. Nothing reaches Live until the user reviews it and posts /api/chat/apply.
+            draft = chat_review.draft(action_plan.get("actions"), action_plan.get("reply", ""))
+            reply = draft["reply"] if draft else chat_review.honest_reply(action_plan.get("reply", ""))
+            self.send_json({"reply": reply, "draft": draft, "events": recent_events()})
         except Exception as exc:
             self.send_json({"error": str(exc)}, status=400)
+
+    def handle_chat_apply(self) -> None:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 4096:
+                raise ValueError("Apply request is empty or too large")
+            self.send_json(chat_review.apply(json.loads(self.rfile.read(length).decode("utf-8"))))
+        except Exception as exc:
+            self.send_json({"error": str(exc), "explanation": errors.explain(str(exc))}, status=400)
 
     def handle_feedback(self) -> None:
         try:

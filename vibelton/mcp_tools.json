@@ -1,0 +1,283 @@
+{
+  "tools": [
+    {
+      "name": "live_status",
+      "title": "Live status",
+      "description": "Check whether Ableton Live is connected and list what can be targeted: opaque track IDs, a guessed role, pan, and device and parameter indexes with their current value and range. Names the controls of Ableton's own devices, such as Filter Freq; rack macros, plug-ins and Max devices have names_shown false. Call this first. Returns a snapshot_id for preview_batch. Never returns track, clip, Set, device, macro, plug-in or file names. Changes nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "theory_card",
+      "title": "Theory card",
+      "description": "Look up a major or minor key: notes, chords, relative key and a suggested progression, with an optional vibe. Local, deterministic and independent of Live.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "root": {
+            "type": "string",
+            "pattern": "^[A-G][#b]?$"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "major",
+              "minor"
+            ]
+          },
+          "vibe": {
+            "type": "string",
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "root",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "plan_local",
+      "title": "Local plan",
+      "description": "Turn a short musical brief into a proposed list of steps using Vibelton's local rules. No cloud call. Nothing is sent to Live, and this server cannot apply it. The person can run the same brief in the Vibelton app.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brief": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "brief"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "composition_compile",
+      "title": "Compile composition",
+      "description": "Calculate section timing, total length and locked parts for a saved Composition Lab revision, or for one section of it. Never writes to Live.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "section_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "preview_batch",
+      "title": "Preview changes",
+      "description": "Check 1 to 16 proposed changes against a fresh live_status snapshot and compare them with current values. Arrangement copies need the ID of a plan already made in Vibelton. This is a preview only: no tool on this server can apply it.",
+      "inputSchema": {
+        "type": "object",
+        "$defs": {
+          "opaque_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        "properties": {
+          "snapshot_id": {
+            "$ref": "#/$defs/opaque_id"
+          },
+          "actions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "set_tempo"
+                    },
+                    "bpm": {
+                      "type": "number",
+                      "minimum": 40,
+                      "maximum": 240
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "bpm"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "set_track_mixer"
+                    },
+                    "track_id": {
+                      "$ref": "#/$defs/opaque_id"
+                    },
+                    "pan": {
+                      "type": "number",
+                      "minimum": -1,
+                      "maximum": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "track_id",
+                    "pan"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "set_device_parameter"
+                    },
+                    "track_id": {
+                      "$ref": "#/$defs/opaque_id"
+                    },
+                    "device_index": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "parameter_index": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "value": {
+                      "type": "number",
+                      "description": "Within the parameter range reported for the snapshot."
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "track_id",
+                    "device_index",
+                    "parameter_index",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "apply_arrangement_copies"
+                    },
+                    "plan_id": {
+                      "$ref": "#/$defs/opaque_id"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "plan_id"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "actions"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "job_status",
+      "title": "Job status",
+      "description": "Report what a Vibelton job asked for, what the bridge read back, and whether Live still shows it now. Only the result 'verified' means a reading of Live taken after the job matched. Use job IDs from live_status.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "preview_rollback",
+      "title": "Preview rollback",
+      "description": "Show what undoing a Vibelton Production job would restore or remove, and what it would skip because it was moved or edited. This is a preview only: no tool on this server can roll back.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    }
+  ]
+}

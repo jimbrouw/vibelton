@@ -287,6 +287,7 @@ class PlannerActionSupportTest(unittest.TestCase):
         self.assertIn("AI Lead Track", vst_action["tracks"])
         self.assertEqual(["Serum2"], vst_action["tracks"]["AI Lead Track"])
 
+    @patch.dict("os.environ", {"OPENAI_API_KEY": ""})
     def test_local_single_track_stock_fallback_loads_stock_instruments(self) -> None:
         # Test that when no VST map is provided, the main plan (or fallback local plan) still appends load_stock_instruments
         result = plan("Create a 4 bar bass progression.", vst_map={})

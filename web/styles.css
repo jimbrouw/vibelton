@@ -696,6 +696,56 @@ dd {
   font-size: 11px;
 }
 
+.messages:has(.chat-review) {
+  max-height: 70vh;
+}
+
+.chat-review {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.chat-review-list {
+  max-height: 160px;
+  overflow: auto;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.chat-review-confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-weight: 850;
+  cursor: pointer;
+}
+
+.chat-review-confirm input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.chat-review-apply {
+  width: 100%;
+  min-height: 48px;
+}
+
+.chat-review-apply:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
 .feedback-actions {
   display: flex;
   gap: 8px;

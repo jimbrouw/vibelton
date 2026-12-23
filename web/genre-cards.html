@@ -135,6 +135,10 @@
         white-space: pre-wrap;
       }
 
+      .genre-result a {
+        color: var(--accent);
+      }
+
       @media (prefers-reduced-motion: no-preference) {
         .genre-parent-card summary span::after,
         .prompt-button {
@@ -211,7 +215,7 @@
           <textarea id="genrePrompt" rows="5" placeholder="Choose a genre card or write a prompt..."></textarea>
           <div class="actions">
             <button class="secondary-button" type="button" id="copyPrompt">Copy</button>
-            <button class="primary-button" type="submit">Send to Ableton</button>
+            <button class="primary-button" type="submit">Preview changes</button>
           </div>
         </form>
 
@@ -263,13 +267,22 @@
         if (!prompt.value.trim()) return;
         result.hidden = false;
         result.textContent = "Sending...";
-        const response = await fetch("/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: prompt.value }),
-        });
-        const data = await response.json();
-        result.textContent = JSON.stringify(data, null, 2);
+        try {
+          const response = await fetch("/api/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ message: prompt.value }),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Request failed");
+          const link = document.createElement("a");
+          link.href = "/";
+          link.textContent = "Open the main app";
+          result.textContent = `${data.reply}\n\nNothing was sent to Live. To review and apply, send this prompt again in the main app, under Prompt Library.\n`;
+          result.appendChild(link);
+        } catch (error) {
+          result.textContent = `${error.message}\n\nNothing was sent to Live.`;
+        }
       });
     </script>
   </body>

@@ -282,6 +282,9 @@ class CompositionBridge:
                 'arrangement_clips': arrangement,
                 'session_clips': session_clips,
             })
+            drum_rack = self._production_drum_rack(track)
+            if drum_rack is not None:
+                tracks[-1]['drum_rack'] = drum_rack
         state = {
             'schema_version': 'vibelton.production-project-state/v1',
             'session_id': self._composition_session,
@@ -356,6 +359,30 @@ class CompositionBridge:
                         prepared_copies.append((track, track.clip_slots[index], spec))
                     prepared_scenes.append((scene, prepared_copies))
                 prepared.append(('session_apply', (item['source_scene_count'], prepared_scenes)))
+                continue
+            if item.get('type') == 'split_drum_track':
+                track = tracks.get(item.get('track_id'))
+                lanes = item.get('lanes')
+                if (set(item) != {'type', 'track_id', 'lanes'} or track is None or
+                        self._production_drum_rack_device(track) is None or not isinstance(lanes, list) or not 2 <= len(lanes) <= 8 or
+                        not callable(getattr(self.song(), 'duplicate_track', None))):
+                    raise RuntimeError('That track has no Drum Rack to split, or this Live cannot duplicate tracks')
+                seen = set()
+                for lane in lanes:
+                    if (not isinstance(lane, dict) or set(lane) != {'name', 'role', 'notes'} or
+                            not isinstance(lane['name'], str) or not lane['name'].strip() or len(lane['name']) > 120 or
+                            not isinstance(lane['notes'], list) or not lane['notes'] or
+                            any(type(n) is not int or not 0 <= n <= 127 or n in seen for n in lane['notes'])):
+                        raise RuntimeError('Invalid drum lane')
+                    seen.update(lane['notes'])
+                prepared.append(('drum_split', (track, lanes)))
+                continue
+            if item.get('type') == 'rollback_split_drum_track':
+                if (set(item) - {'source_track_id', 'unmute_source'} != {'type', 'created_tracks', 'expected_post_rollback_observable_revision'} or
+                        not isinstance(item['created_tracks'], list) or not item['created_tracks'] or
+                        not callable(getattr(self.song(), 'delete_track', None))):
+                    raise RuntimeError('Invalid drum split undo')
+                prepared.append(('drum_split_rollback', item))
                 continue
             if item.get('type') == 'rollback_session_scene_map':
                 if set(item) != {'type', 'source_scene_count', 'created_scenes', 'expected_post_rollback_observable_revision'}:
@@ -542,6 +569,7 @@ class CompositionBridge:
         special_kinds = (
             'template', 'template_rollback', 'arrangement_apply', 'arrangement_rollback',
             'session_apply', 'session_rollback', 'session_to_arrangement_apply', 'session_to_arrangement_rollback',
+            'drum_split', 'drum_split_rollback',
         )
         if any(kind in special_kinds for kind, _payload in prepared):
             kinds = [kind for kind, _payload in prepared]
@@ -1031,6 +1059,117 @@ class CompositionBridge:
             failed(exc)
         return True
 
+    # Drum Rack splitting: one lane per drum role, each a duplicate of the drum track that keeps
+    # only that role's notes.  The original track is never changed.
+    def _production_track_midi_clips(self, track):
+        clips = []
+        for scene_index, slot in enumerate(getattr(track, 'clip_slots', [])):
+            if getattr(slot, 'has_clip', False) and getattr(slot.clip, 'is_midi_clip', False):
+                clips.append(('s%d' % scene_index, slot.clip))
+        if not bool(getattr(track, 'is_foldable', False)):
+            for clip in track.arrangement_clips:
+                if getattr(clip, 'is_midi_clip', False):
+                    clips.append(('a%.4f' % float(clip.start_time), clip))
+        return clips
+
+    def _production_drum_rack_device(self, track):
+        if not bool(getattr(track, 'has_midi_input', False)):
+            return None
+        for device in track.devices:
+            if bool(getattr(device, 'can_have_drum_pads', False)) and bool(getattr(device, 'has_drum_pads', True)):
+                return device
+        return None
+
+    def _production_drum_rack(self, track):
+        """The pads this track's MIDI clips actually play, with their names (None without a Drum Rack)."""
+        device = self._production_drum_rack_device(track)
+        if device is None:
+            return None
+        used = set()
+        for _key, clip in self._production_track_midi_clips(track):
+            used.update(note[0] for note in (self._composition_read_notes(clip) or []))
+        names = {}
+        for pad in getattr(device, 'drum_pads', []):
+            note = int(getattr(pad, 'note', -1))
+            if note in used:
+                names[note] = str(getattr(pad, 'name', '')) if list(getattr(pad, 'chains', [])) else ''
+        return {'device_name': str(device.name),
+                'pads': [{'note': note, 'name': names.get(note, '')} for note in sorted(used)]}
+
+    def _production_clip_fingerprints(self, track):
+        return {key: self._composition_clip_snapshot(clip) for key, clip in self._production_track_midi_clips(track)}
+
+    def _production_split_drum_track(self, track, lanes, result, complete, failed):
+        song = self.song()
+        created = []
+        try:
+            index = list(song.tracks).index(track)
+            original = self._production_clip_fingerprints(track)
+            used = {note for lane in lanes for note in lane['notes']}
+            # Each duplicate lands straight after the original, so create them in reverse to end in role order.
+            for lane in reversed(lanes):
+                song.duplicate_track(index)
+                lane_track = song.tracks[index + 1]
+                lane_track.name = lane['name']
+                keep = set(lane['notes'])
+                for _key, clip in self._production_track_midi_clips(lane_track):
+                    span = max(float(clip.length), float(getattr(clip, 'loop_end', 0.0)),
+                               float(getattr(clip, 'end_marker', 0.0))) + 4.0
+                    for pitch in sorted(used - keep):
+                        if hasattr(clip, 'remove_notes_extended'):
+                            clip.remove_notes_extended(pitch, 1, 0.0, span)
+                        else:
+                            clip.remove_notes(0.0, pitch, span, 1)
+                record = {'track_id': self._composition_track_id(lane_track), 'name': lane['name'], 'role': lane['role'],
+                          'notes': sorted(keep), 'clip_fingerprints': self._production_clip_fingerprints(lane_track)}
+                created.insert(0, record)
+                result['created_tracks'] = created
+                if str(lane_track.name) != lane['name']:
+                    raise RuntimeError('Drum lane name readback did not match')
+                for _key, clip in self._production_track_midi_clips(lane_track):
+                    if any(note[0] not in keep for note in (self._composition_read_notes(clip) or [])):
+                        raise RuntimeError('Drum lane still holds notes from another role')
+            if self._production_clip_fingerprints(track) != original:
+                raise RuntimeError('The original drum track changed during the split')
+            # The lanes add up to the original, so mute it: otherwise every drum plays twice wherever
+            # the track already has Arrangement clips.  Undo unmutes it again.
+            if not bool(getattr(track, 'mute', False)):
+                track.mute = True
+                result['muted_source'] = True
+                if not bool(getattr(track, 'mute', False)):
+                    raise RuntimeError('Live did not mute the original drum track')
+            result.update(created_tracks=created, completed_actions=1, drum_split_verified=True)
+            complete()
+        except Exception as exc:
+            result['created_tracks'] = created
+            failed(exc)
+        return True
+
+    def _production_rollback_split_drum_track(self, item, result, complete, failed):
+        song = self.song()
+        try:
+            by_id = {self._composition_track_id(track): track for track in song.tracks}
+            targets = []
+            for record in item['created_tracks']:
+                track = by_id.get(record['track_id'])
+                if track is None or str(track.name) != record['name']:
+                    raise RuntimeError('A drum lane was renamed or deleted; undo it by hand')
+                if self._production_clip_fingerprints(track) != record['clip_fingerprints']:
+                    raise RuntimeError('A drum lane was edited after the split; undo it by hand')
+                targets.append(track)
+            for track in sorted(targets, key=lambda t: list(song.tracks).index(t), reverse=True):
+                song.delete_track(list(song.tracks).index(track))
+            source = by_id.get(item.get('source_track_id'))
+            if item.get('unmute_source') and source is not None and bool(getattr(source, 'mute', False)):
+                source.mute = False
+            if self._production_observable_rollback_revision() != item['expected_post_rollback_observable_revision']:
+                raise RuntimeError('Removing the drum lanes did not restore the original Set')
+            result.update(deleted_tracks=len(targets), drum_split_rollback_verified=True)
+            complete()
+        except Exception as exc:
+            failed(exc)
+        return True
+
     def _production_apply_session_scenes(self, source_count, scenes, result, complete, failed):
         song = self.song()
         created = []
@@ -1163,7 +1302,104 @@ class CompositionBridge:
             failed(exc)
         return True
 
-    def _production_apply(self, action):
+    def _production_write_parameters(self, kind, payload, index, result, persist):
+        if kind == 'device_parameter':
+            track, dev_idx, param_idx, param, value = payload
+            target = {'type': 'set_device_parameter', 'target_track_id': self._composition_track_id(track),
+                      'device_index': dev_idx, 'parameter_index': param_idx}
+            groups = {'value': [('value', param, value)]}
+            label = 'device parameter'
+        else:
+            track, values = payload
+            target = {'target_track_id': self._composition_track_id(track)}
+            mixer = track.mixer_device
+            sends = list(mixer.sends) if any(key.startswith('send') for key in values) else []
+            groups = {}
+            for key, attribute in (('volume', 'volume'), ('pan', 'panning')):
+                if key in values:
+                    groups[key] = [(key, getattr(mixer, attribute), values[key])]
+            for send_index, key in enumerate(('send_0', 'send_1')):
+                if key in values:
+                    groups[key] = [(send_index, sends[send_index], values[key])]
+            if 'sends' in values:
+                groups['sends'] = [(i, sends[i], value) for i, value in enumerate(values['sends'])]
+            label = 'mixer'
+
+        def read(parameter):
+            value = float(parameter.value)
+            if not math.isfinite(value):
+                raise RuntimeError('Production %s returned a non-finite value' % label)
+            return value
+
+        def record(keys, values):
+            fields = {key: [values[field] for field, _param, _value in groups[key]] for key in keys}
+            if kind == 'device_parameter':
+                return dict(target, value=fields['value'][0])
+            return dict(target, values={key: readings if key == 'sends' else readings[0]
+                                        for key, readings in fields.items()})
+
+        parameters = {field: param for group in groups.values() for field, param, _value in group}
+        original = {field: read(param) for field, param in parameters.items()}
+        result['attempt'] = {'action_index': index, 'before': record(groups, original)}
+        persist()
+
+        attempted = {}
+        try:
+            for group in groups.values():
+                for field, param, value in group:
+                    # A setter can change Live and then raise.
+                    attempted[field] = param
+                    param.value = value
+            observed = {field: read(param) for field, param in parameters.items()}
+            # Live may quantize a requested value by a few ULPs.
+            if any(abs(observed[field] - value) > 0.000001
+                   for group in groups.values() for field, _param, value in group):
+                raise RuntimeError('Production %s readback did not match' % label)
+        except Exception:
+            restore_errors, unverified_fields = {}, {}
+
+            def field_name(field):
+                return 'send_%d' % field if isinstance(field, int) else field
+
+            for field, param in reversed(tuple(attempted.items())):
+                try:
+                    param.value = original[field]
+                except Exception as exc:
+                    restore_errors[field_name(field)] = str(exc)
+            observed = {}
+            unresolved = {}
+            for field, param in parameters.items():
+                try:
+                    observed[field] = read(param)
+                except Exception:
+                    unresolved[field] = param
+            # Recheck unreadable fields once before recording the residuals.
+            for field, param in unresolved.items():
+                try:
+                    observed[field] = read(param)
+                except Exception as exc:
+                    observed[field] = None
+                    unverified_fields[field_name(field)] = str(exc)
+            # Restoration targets an observed value, so even a small drift is a residual.
+            residual = {field for field, value in observed.items() if value is not None and value != original[field]}
+            keys = [key for key, group in groups.items() if any(field in residual for field, _param, _value in group)]
+            if keys:
+                result['before'].append(record(keys, original))
+                result['after'].append(record(keys, observed))
+            if restore_errors:
+                result['restore_errors'] = restore_errors
+            if unverified_fields:
+                result['unverified_fields'] = unverified_fields
+            else:
+                del result['attempt']
+            raise
+
+        result['before'].append(record(groups, original))
+        result['after'].append(record(groups, observed))
+        del result['attempt']
+
+    def _production_apply(self, action, settled=None):
+        """Run one job. ``settled(error)`` is called once its final result is on disk, possibly on a later tick."""
         job_id = str(uuid.UUID(action['job_id']))
         directory = os.path.join(os.path.expanduser('~'), '.vibelton', 'production-executions')
         os.makedirs(directory, exist_ok=True)
@@ -1177,11 +1413,33 @@ class CompositionBridge:
             with open(path + '.tmp', 'w') as handle:
                 json.dump(result, handle)
             os.replace(path + '.tmp', path)
+            if settled is not None and 'finished_at' in result:
+                settled(None if result['status'] == 'Applied' else result.get('error') or result['status'])
+
+        undo_open = False
+
+        def close_undo_step():
+            nonlocal undo_open
+            if undo_open:
+                undo_open = False
+                try:
+                    self.song().end_undo_step()
+                except Exception:
+                    result['undo_grouped'] = False
 
         persist()
         mutated = False
+        parameter_batch = False
         try:
             prepared = self._production_preflight(action)
+            # Live merges writes from separate jobs into one Undo unless each job opens its own step. Only jobs
+            # that finish in this tick get one: an open step would also swallow what the user does meanwhile.
+            if all(kind in ('mixer', 'device_parameter') for kind, _payload in prepared):
+                song = self.song()
+                result['undo_grouped'] = hasattr(song, 'begin_undo_step') and hasattr(song, 'end_undo_step')
+                if result['undo_grouped']:
+                    song.begin_undo_step()
+                    undo_open = True
             before, after = [], []
             for index, (kind, payload) in enumerate(prepared):
                 if kind in ('session_apply', 'session_rollback'):
@@ -1200,6 +1458,23 @@ class CompositionBridge:
                         self._production_apply_session_scenes(payload[0], payload[1], result, complete_session, fail_session)
                     else:
                         self._production_rollback_session_scenes(payload, result, complete_session, fail_session)
+                    return
+                if kind in ('drum_split', 'drum_split_rollback'):
+                    def complete_split():
+                        result.update(action_index=index, completed_actions=1, status='Applied', before=before, after=after,
+                                      post_revision=self._production_state()['revision'], finished_at=time.time())
+                        persist()
+                        self._log('production_applied', 'Drum lanes changed and read back', {'job_id': job_id})
+
+                    def fail_split(exc):
+                        result.update(status='Partial failure' if result.get('created_tracks') and kind == 'drum_split' else 'Failed',
+                                      error=str(exc), post_revision=self._production_state()['revision'], finished_at=time.time())
+                        persist()
+
+                    if kind == 'drum_split':
+                        self._production_split_drum_track(payload[0], payload[1], result, complete_split, fail_split)
+                    else:
+                        self._production_rollback_split_drum_track(payload, result, complete_split, fail_split)
                     return
                 if kind in ('session_to_arrangement_apply', 'session_to_arrangement_rollback'):
                     def complete_s2a():
@@ -1296,74 +1571,27 @@ class CompositionBridge:
                     result['completed_actions'] += 1
                     persist()
                     continue
-                if kind == 'device_parameter':
-                    track, dev_idx, param_idx, param, target_val = payload
-                    tid = self._composition_track_id(track)
-                    orig_val = float(param.value)
-                    before.append({'type': 'set_device_parameter', 'target_track_id': tid,
-                                   'device_index': dev_idx, 'parameter_index': param_idx, 'value': orig_val})
-                    param.value = target_val
-                    obs_val = float(param.value)
-                    if abs(obs_val - target_val) > 0.000001:
-                        raise RuntimeError('Production device parameter readback did not match')
-                    after.append({'type': 'set_device_parameter', 'target_track_id': tid,
-                                  'device_index': dev_idx, 'parameter_index': param_idx, 'value': obs_val})
-                    mutated = True
-                    result['action_index'] = index
-                    result['completed_actions'] += 1
-                    persist()
-                    continue
-                track, values = payload
-                mixer = track.mixer_device
-                sends_list = list(getattr(mixer, 'sends', ()) or ())
-
-                def _read_mixer_key(k):
-                    if k == 'volume':
-                        return float(mixer.volume.value)
-                    if k == 'pan':
-                        return float(mixer.panning.value)
-                    if k == 'send_0':
-                        return float(sends_list[0].value)
-                    if k == 'send_1':
-                        return float(sends_list[1].value)
-                    if k == 'sends':
-                        return [float(sends_list[i].value) for i in range(len(values['sends']))]
-                    raise RuntimeError('Unsupported mixer key')
-
-                original = {key: _read_mixer_key(key) for key in values}
-                before.append({'target_track_id': self._composition_track_id(track), 'values': original})
-                if 'volume' in values:
-                    mixer.volume.value = values['volume']
-                if 'pan' in values:
-                    mixer.panning.value = values['pan']
-                if 'send_0' in values:
-                    sends_list[0].value = values['send_0']
-                if 'send_1' in values:
-                    sends_list[1].value = values['send_1']
-                if 'sends' in values:
-                    for s_idx, s_val in enumerate(values['sends']):
-                        sends_list[s_idx].value = s_val
-                observed = {key: _read_mixer_key(key) for key in values}
-                # Live parameters are represented as floating point values and
-                # may quantize a requested value by a few ULPs.  Treat this as
-                # successful readback while still rejecting a material mismatch.
-                for key in values:
-                    if key == 'sends':
-                        if any(abs(observed['sends'][i] - values['sends'][i]) > 0.000001 for i in range(len(values['sends']))):
-                            raise RuntimeError('Production mixer readback did not match')
-                    elif abs(observed[key] - values[key]) > 0.000001:
-                        raise RuntimeError('Production mixer readback did not match')
-                after.append({'target_track_id': self._composition_track_id(track), 'values': observed})
+                parameter_batch = True
+                result.update(before=before, after=after)
+                self._production_write_parameters(kind, payload, index, result, persist)
                 mutated = True
                 result['action_index'] = index
                 result['completed_actions'] += 1
                 persist()
+            close_undo_step()
             result.update(status='Applied', before=before, after=after,
                           post_revision=self._production_state()['revision'], finished_at=time.time())
             persist()
             self._log('production_applied', 'Production actions applied and read back', {'job_id': job_id})
         except Exception as exc:
-            result.update(status='Partial failure' if mutated else 'Failed', error=str(exc), finished_at=time.time())
+            close_undo_step()
+            partial = mutated or result.get('before') or result.get('unverified_fields')
+            result.update(status='Partial failure' if partial else 'Failed', error=str(exc), finished_at=time.time())
+            if parameter_batch:
+                try:
+                    result['post_revision'] = self._production_state()['revision']
+                except Exception as state_exc:
+                    result['post_revision_error'] = str(state_exc)
             persist()
             raise
 

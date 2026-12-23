@@ -100,7 +100,18 @@ Alternatively, double-click **Start Vibelton.app** if the launcher app has been 
 
 ### 4.2 The Web UI
 
-The chat window at `http://127.0.0.1:8765` is the main interface. Type a prompt and press Enter (or click Send). The panel on the right shows recent events from Ableton — use this to confirm that actions were received and executed.
+The app at `http://127.0.0.1:8765` is the main interface. Open **Prompt Library** or **Song Builder** to use chat. Type a prompt and click **Preview changes**.
+
+A preview does not change Live. Vibelton shows a list of proposed changes first.
+
+1. First, save a working copy of your Set, with `vibelton-working-copy` in its name. Keep it open.
+2. Send your prompt.
+3. Read the list.
+4. Tick **This is a saved working copy**.
+5. Click **Apply to Ableton Live**.
+6. Check Live. The panel on the right shows recent events from Ableton.
+
+If the Set changes after the list was made, send the prompt again. Chat changes have no recorded Vibelton rollback.
 
 ---
 
@@ -530,6 +541,8 @@ If port 8765 is already in use, the server automatically tries the next 19 ports
 ## 17. Troubleshooting
 
 ### Vibelton says "Queued X actions" but nothing happens in Ableton
+
+You only see this after you click **Apply to Ableton Live**. Queued does not mean Live ran the changes.
 
 1. Confirm the **Vibelton** Control Surface is selected in Live Settings.
 2. Check that the server is still running in your terminal.
