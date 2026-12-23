@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from vibelton import chat_review, composition, composition_service, production, queue, samples, working_copy  # noqa: E402
+from vibelton import chat_review, composition, composition_service, mcp_tools, production, queue, samples, working_copy  # noqa: E402
 
 ARGS = None
 KNOWN = {"1-MIDI", "3-Audio", "4-Audio"}
@@ -505,7 +505,30 @@ def original():
            and after["tempo"] == state["tempo"] and hashlib.sha256(Path(ARGS.set).read_bytes()).hexdigest() == file_before)
 
 
-STAGES = {f.__name__: f for f in (insertion, collision, duplicate, occupied, device, parameters, snapped, role_tracks, arrangement, lab, outcomes, chat, unsaved, original)}
+def device_names():
+    """Only the controls of Ableton's own devices may be named over MCP, checked against real devices."""
+    native, rack, plugin = {"MCP Operator": "Operator", "MCP Wavetable": "Wavetable", "MCP Drift": "Drift"}, "MCP Rack", "3-Audio"
+    accepted([{"type": "create_midi_track", "name": n} for n in (*native, rack)], "four new tracks")
+    accepted([{"type": "load_stock_instruments", "tracks": {**{t: [q] for t, q in native.items()}, rack: ["Focus Kit.adg", "Focus Kit"]}},
+              {"type": "load_user_vst_instruments", "tracks": {plugin: ["AUDelay"]}}], "three Ableton devices, one rack and one Apple plug-in load")
+    deadline = time.time() + 40
+    while not all(track(live(), n)["devices"] for n in (*native, rack, plugin)) and time.time() < deadline:
+        time.sleep(0.5)
+    state = steady(live())
+    found = {n: track(state, n)["devices"] for n in (*native, rack, plugin)}
+    log("devices", devices={n: [(d["class_name"], [p["name"] for p in d["parameters"]]) for d in ds] for n, ds in found.items()})
+    expect("one device loaded on each track", all(len(ds) == 1 for ds in found.values()))
+    status = mcp_tools.live_status()
+    shown = {t["name"]: s["devices"][0] for t, s in zip(tracks(state), status["tracks"]) if s["devices"]}
+    for name in native:
+        expect("control names shown: %s" % name, shown[name]["names_shown"] and [p.get("name") for p in shown[name]["parameters"]]
+               == [p["name"] for p in found[name][0]["parameters"]], names=[p.get("name") for p in shown[name]["parameters"]][:4])
+    for name in (rack, plugin):
+        expect("control names hidden: %s" % name, not shown[name]["names_shown"] and not any("name" in p for p in shown[name]["parameters"]),
+               parameters=len(shown[name]["parameters"]))
+
+
+STAGES = {f.__name__: f for f in (insertion, collision, duplicate, occupied, device, parameters, snapped, role_tracks, arrangement, lab, outcomes, chat, unsaved, original, device_names)}
 
 
 def main():
