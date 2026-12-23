@@ -1,9 +1,10 @@
-"""The seven read-only tools offered to an MCP client (Codex, Claude Code).
+"""The tools offered to an MCP client (Codex, Claude Code): seven that only read, and ``request_apply``.
 
 Rules every tool follows:
 
-* Nothing here can queue a command, write a file or call a cloud planner. ``seal`` also disables those
-  functions for the whole server process.
+* Nothing here can queue a command or call a cloud planner. ``seal`` also disables those functions for the
+  whole server process. ``request_apply`` writes one request file, which does nothing until a person
+  approves it in the Vibelton app. See ``mcp_requests``.
 * A client may forward results to its AI provider, so results hold only opaque IDs, numbers, fixed words
   and the control names of Ableton's own devices. Never a track, clip, section, Set or device name, a rack
   macro or plug-in control name, a path, a note or a raw error message.
@@ -20,31 +21,24 @@ import re
 import secrets
 import struct
 import time
-from collections import Counter
+from collections import Counter, OrderedDict
 from pathlib import Path
 from typing import Any
 
-from . import composition, composition_service, errors, music_theory, planner, production, queue, samples, working_copy
+from . import composition, composition_service, errors, mcp_requests, music_theory, planner, production, queue, samples, working_copy
 from .chat_review import CHAT_ACTION_TYPES
+from .mcp_requests import ABLETON_DEVICES, is_ableton_device as _names_shown  # noqa: F401 (the list is part of this module's contract)
 
 TOOLS: list[dict[str, Any]] = json.loads(Path(__file__).with_name("mcp_tools.json").read_text(encoding="utf-8"))["tools"]
 SALT = secrets.token_bytes(16)
+INTERNAL = "_internal"      # the typed Production action. Holds real IDs, so it is removed before any reply
 TOLERANCE = 1e-6            # the bridge's own readback tolerance
 MAX_LISTED = 64
 MAX_RECENT_JOBS = 5
-BLOCKED = ["write_tools_not_enabled", "single_undo_unverified"]
+MAX_PREVIEWS = 50
+PREVIEW_SECONDS = 600
+PREVIEWS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()    # what request_apply may refer to
 ROLES = frozenset(composition.ROLES)
-# Class names of Ableton's own devices, whose control names are the same for everyone. Racks, plug-ins and
-# Max devices are left out because the user or a third party named their controls. So is anything unknown.
-# Source: the presets and control-surface scripts shipped with Live 12.3.2.
-ABLETON_DEVICES = frozenset("""
-    Amp AutoFilter AutoFilter2 AutoPan AutoPan2 AutoShift BeatRepeat Cabinet ChannelEq Chorus Chorus2 Collision
-    Compressor2 Corpus Delay Drift DrumBuss DrumCell Echo Eq8 Erosion FilterDelay FilterEQ3 Flanger FrequencyShifter
-    Gate GlueCompressor GrainDelay Hybrid InstrumentImpulse InstrumentMeld InstrumentVector Limiter Looper LoungeLizard
-    MidiArpeggiator MidiChord MidiNoteLength MidiPitcher MidiRandom MidiScale MidiVelocity MultiSampler
-    MultibandDynamics Operator OriginalSimpler Overdrive Pedal Phaser PhaserNew Redux Redux2 Resonator Reverb Roar
-    Saturator Shifter Spectral SpectrumAnalyzer StereoGain StringStudio Transmute Tube UltraAnalog Vinyl Vocoder
-""".split())
 EMPTY_VERDICT = {"live_now_checked": False, "matches_live_now": None}
 
 
@@ -57,7 +51,7 @@ class ToolError(Exception):
 
 
 def _refused(*_args: Any, **_kwargs: Any) -> Any:
-    raise RuntimeError("The MCP server is read-only")
+    raise RuntimeError("The MCP server cannot change Live or approve a change")
 
 
 def seal() -> None:
@@ -67,6 +61,7 @@ def seal() -> None:
     production._write = production._append_operation = _refused
     composition_service.write = samples.write = _refused
     planner.openai_plan = planner.plan = _refused
+    mcp_requests.begin_hold = mcp_requests.approve = mcp_requests.reject = _refused
 
 
 # --- helpers ------------------------------------------------------------------------------------------
@@ -131,15 +126,10 @@ def _parameter(track: dict[str, Any], device_index: int, parameter_index: int) -
     return next((p for p in _parameters(track, device_index) if p["index"] == parameter_index), None)
 
 
-def _names_shown(track: dict[str, Any], device_index: int) -> bool:
-    class_name = track["devices"][device_index].get("class_name")
-    return isinstance(class_name, str) and class_name in ABLETON_DEVICES
-
-
 def _control_name(track: dict[str, Any], device_index: int, param: dict[str, Any], key: str) -> dict[str, str]:
     """The control's name under ``key``, or nothing. The only place a name read from Live may leave."""
     name = param.get("name")
-    return {key: name} if isinstance(name, str) and _names_shown(track, device_index) else {}
+    return {key: name} if isinstance(name, str) and name.strip() and _names_shown(track, device_index) else {}
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -150,6 +140,11 @@ def _same(a: Any, b: Any) -> bool:
 
 
 # --- tools --------------------------------------------------------------------------------------------
+
+def _can_undo(state: dict[str, Any]) -> bool:
+    """Whether the running bridge can give a batch its own Undo step."""
+    return mcp_requests.UNDO_CAPABILITY in (state.get("capabilities") or [])
+
 
 def _recent_jobs() -> list[dict[str, str]]:
     found = []
@@ -184,7 +179,7 @@ def live_status() -> dict[str, Any]:
             "arrangement_clips": len(track.get("arrangement_clips") or []), "devices": devices})
     return {**result, "snapshot_id": _snapshot_id(live), "heartbeat_age_seconds": round(max(0.0, time.time() - state["updated_at"]), 1),
             "tempo": _number(state.get("tempo")), "metre": [int(n) for n in state.get("metre") or []],
-            "arrangement_end_beat": _number(state.get("arrangement_end")), "scene_count": int(state.get("scene_count") or 0),
+            "arrangement_end_beat": _number(state.get("arrangement_end")), "scene_count": int(state.get("scene_count") or 0), "writes_enabled": _can_undo(state),
             "capabilities": sorted(c for c in state.get("capabilities") or [] if re.fullmatch(r"[a-z0-9_]{1,40}", str(c))),
             "working_copy": _working_copy(live), "tracks": tracks,
             "note": "Mute and visible Live state cannot be read. role_guess comes from the track name and may be wrong."}
@@ -222,7 +217,7 @@ def plan_local(brief: str) -> dict[str, Any]:
     planned = planner.local_plan(brief, vst_map={})
     actions = planner.enrich_actions(brief, planned.get("actions", []), vst_map={})
     steps = [_plan_step(action) for action in actions]
-    return {"route": "local", "cloud_call": False, "sent_to_live": False, "can_apply": False, "blocked_by": BLOCKED[:1],
+    return {"route": "local", "cloud_call": False, "sent_to_live": False, "can_apply": False, "blocked_by": ["proposal_only"],
             "step_count": len(steps), "all_steps_supported": all(s["supported_by_app"] for s in steps), "steps": steps,
             "theory": json.loads(json.dumps(planned["theory"])) if planned.get("theory") else None,
             "note": "A proposal from fixed local rules, not a check of the open Set. To use it, the person sends the same "
@@ -272,9 +267,9 @@ def _preview_copies(plan_id: str, live: dict[str, Any]) -> dict[str, Any]:
 def _preview_action(action: dict[str, Any], state: dict[str, Any], live: dict[str, Any]) -> dict[str, Any]:
     kind = action["type"]
     if kind == "set_tempo":
-        return {"now": _number(state.get("tempo")), "requested": action["bpm"], "warnings": ["no_recorded_rollback_for_tempo"]}
+        return {"now": _number(state.get("tempo")), "requested": action["bpm"], "warnings": ["no_recorded_rollback_for_tempo"], "blocked_because": "change_type_not_enabled"}
     if kind == "apply_arrangement_copies":
-        return _preview_copies(action["plan_id"], live)
+        return {**_preview_copies(action["plan_id"], live), "blocked_because": "change_type_not_enabled"}
     real = _track_ids(live).get(action["track_id"])
     if real is None:
         raise ToolError("unknown_track", "That track ID is not in the current snapshot")
@@ -299,12 +294,17 @@ def _preview_action(action: dict[str, Any], state: dict[str, Any], live: dict[st
         internal = {"type": kind, "target_track_id": real, "device_index": action["device_index"],
                     "parameter_index": action["parameter_index"], "value": wanted}
     try:
-        production._validate_action(internal, production._tracks_by_id(live))
+        internal = production._validate_action(internal, production._tracks_by_id(live))
     except (ValueError, KeyError, TypeError) as exc:
         raise _safe_error(exc) from None
     # Live stores 32-bit values. The bridge rejects a write whose readback is further than TOLERANCE away.
-    held = abs(struct.unpack("f", struct.pack("f", wanted))[0] - wanted) <= TOLERANCE
-    return {**named, "now": now, "requested": wanted, "warnings": [] if held else ["live_may_round_this_value_and_reject_it"]}
+    held = struct.unpack("f", struct.pack("f", wanted))[0]
+    change = {**named, "now": now, "requested": wanted, "warnings": [], INTERNAL: internal}
+    if abs(held - wanted) > TOLERANCE:
+        change.update(warnings=["live_may_round_this_value_and_reject_it"], nearest_value=held, blocked_because="value_live_cannot_hold")
+    if kind == "set_device_parameter" and not named:
+        change["blocked_because"] = "control_not_named"
+    return change
 
 
 def _target(action: dict[str, Any]) -> tuple[Any, ...]:
@@ -327,11 +327,45 @@ def preview_batch(snapshot_id: str, actions: list[dict[str, Any]]) -> dict[str, 
         except ToolError as exc:
             change.update(valid=False, problem={"code": exc.code, "message": str(exc)})
         changes.append(change)
+    internal = [change.pop(INTERNAL, None) for change in changes]
     gate, valid = _working_copy(live), all(c["valid"] for c in changes)
-    blocked = [*BLOCKED, *([] if valid else ["invalid_changes"]), *([] if gate["named_as_working_copy"] else ["not_a_working_copy"])]
-    return {"preview_id": handle("p", snapshot_id, json.dumps(actions, sort_keys=True)), "snapshot_id": snapshot_id,
-            "all_changes_valid": valid, "changes": changes, "working_copy": gate, "can_apply": False, "blocked_by": blocked,
-            "sent_to_live": False}
+    blocked = [] if valid else ["invalid_changes"]
+    blocked += sorted({c["blocked_because"] for c in changes if "blocked_because" in c})
+    if not blocked and all(_same(c["now"], c["requested"]) for c in changes):
+        blocked.append("nothing_to_change")
+    blocked += [] if gate["named_as_working_copy"] else ["not_a_working_copy"]
+    blocked += [] if _can_undo(state) else ["single_undo_unavailable"]
+    preview_id = handle("p", snapshot_id, json.dumps(actions, sort_keys=True))
+    PREVIEWS.pop(preview_id, None)
+    PREVIEWS[preview_id] = {"at": mcp_requests._now(), "blocked": blocked, "actions": internal, "session_id": live["session_id"],
+                            "revision": live["revision"], "set_path": live.get("set_path")}
+    while len(PREVIEWS) > MAX_PREVIEWS:
+        PREVIEWS.popitem(last=False)
+    return {"preview_id": preview_id, "snapshot_id": snapshot_id, "all_changes_valid": valid, "changes": changes, "working_copy": gate,
+            "can_apply": not blocked, "blocked_by": blocked, "needs_approval_in_vibelton": True, "sent_to_live": False}
+
+
+def request_apply(preview_id: str, idempotency_key: str) -> dict[str, Any]:
+    """File the previewed batch for a person to approve in Vibelton. Queues nothing."""
+    # A repeat reports the first request, whatever has happened to the preview or Live since.
+    known = mcp_requests.find(idempotency_key)
+    if known is None or known.get("preview_id") != preview_id:
+        preview = PREVIEWS.get(preview_id)
+        if preview is None or mcp_requests._now() - preview["at"] > PREVIEW_SECONDS:
+            raise ToolError("preview_not_found", "That preview does not exist or has expired. Call preview_batch again")
+        if preview["blocked"]:
+            raise ToolError("preview_blocked", "That preview cannot be applied. Its blocked_by list says why")
+        _state, live = _live()
+        if (preview["session_id"], preview["revision"]) != (live["session_id"], live["revision"]):
+            raise ToolError("stale_snapshot", "Live changed since that preview. Call live_status and preview_batch again")
+        try:
+            known = mcp_requests.submit(idempotency_key, preview_id, preview["session_id"], preview["revision"], preview["set_path"],
+                                        preview["actions"])
+        except mcp_requests.Conflict:
+            raise ToolError("idempotency_conflict", "That idempotency key was used for a different preview. Use a new key") from None
+        except mcp_requests.TooManyWaiting:
+            raise ToolError("too_many_waiting", "Several requests already wait for approval in Vibelton. Wait for those first") from None
+    return job_status(known["id"])
 
 
 def _job_folders() -> list[tuple[str, Path]]:
@@ -444,7 +478,33 @@ BRIDGE_STATUS = {"Queued": "queued", "Applied": "applied", "Verified": "applied"
                  "Interrupted": "interrupted"}
 
 
+def _undo(execution: dict[str, Any]) -> str | None:
+    """What one Undo in Live would do for a finished pan or device-control job."""
+    if "undo_grouped" not in execution or execution.get("status") not in ("Applied", "Partial failure"):
+        return None
+    if execution.get("no_change"):
+        return "nothing_changed"
+    return "one_undo" if execution["undo_grouped"] is True else "not_grouped"
+
+
 def job_status(job_id: str) -> dict[str, Any]:
+    try:
+        request = mcp_requests._load(job_id)
+    except ValueError:
+        return _job_status(job_id)
+    standing = mcp_requests.standing(request)
+    if standing["state"] == "approved":
+        return {"request_id": request["id"], **_job_status(standing["job_id"])}
+    waiting = standing["state"] == "waiting_for_approval"
+    out = {"request_id": request["id"], "kind": "request", "result": "unknown" if standing["state"] == "uncertain" else standing["state"],
+           "change_count": len(request["actions"]), "sent_to_live": None if standing["state"] == "uncertain" else False}
+    if waiting:
+        out.update(expires_in_seconds=max(0, round(request["expires_at"] - mcp_requests._now())),
+                   next_step="The person must open Vibelton and hold the approve button. Nothing has changed in Live.")
+    return out
+
+
+def _job_status(job_id: str) -> dict[str, Any]:
     kind, job = _find_job(job_id)
     current = _live_or_none()
     live = current[1] if current else None
@@ -463,7 +523,7 @@ def job_status(job_id: str) -> dict[str, Any]:
     status, matches = BRIDGE_STATUS.get(job.get("status"), "unknown"), evidence["matches_live_now"]
     result = {"applied": {True: "verified", False: "differs_from_live_now", None: "applied_but_not_verified_now"}[matches]}.get(status, status)
     out = {"job_id": job_id, "kind": kind, "is_rollback": bool(job.get("rollback_of")), "result": result, "bridge_status": status,
-           "bridge_has_answered": bool(execution), "unresolved_write": any(execution.get(k) for k in ("attempt", "restore_errors", "unverified_fields")),
+           "bridge_has_answered": bool(execution), "undo": _undo(execution), "unresolved_write": any(execution.get(k) for k in ("attempt", "restore_errors", "unverified_fields")),
            "set_unchanged_since_job": live["revision"] == execution["post_revision"] if comparable and execution.get("post_revision") else None,
            "reading_age_seconds": round(max(0.0, time.time() - reading), 1) if reading is not None else None, **evidence}
     if live is None:
@@ -493,7 +553,7 @@ def preview_rollback(job_id: str) -> dict[str, Any]:
     gate, markers = _working_copy(live), len(dry.get("locators_to_remove", []))
     result = {**base, "available": bool(dry["removable_count"] or markers), "markers_to_remove": markers, "total": dry["total"], "would_change": dry["removable_count"],
               "skipped": [{"reason": reason, "count": count} for reason, count in sorted(Counter(s["reason"] for s in dry["skipped"]).items())],
-              "working_copy": gate, "blocked_by": [*BLOCKED, *([] if gate["named_as_working_copy"] else ["not_a_working_copy"])]}
+              "working_copy": gate, "blocked_by": ["rollback_not_enabled", *([] if gate["named_as_working_copy"] else ["not_a_working_copy"])]}
     if dry["would_remove"]:
         result["would_remove"] = [{"track_id": handle("t", r["track_id"]), "start_beat": r["destination_beat"], "end_beat": r.get("end_beat")}
                                   for r in dry["would_remove"][:MAX_LISTED]]
@@ -513,4 +573,4 @@ def preview_rollback(job_id: str) -> dict[str, Any]:
     return result
 
 
-HANDLERS = {f.__name__: f for f in (live_status, theory_card, plan_local, composition_compile, preview_batch, job_status, preview_rollback)}
+HANDLERS = {f.__name__: f for f in (live_status, theory_card, plan_local, composition_compile, preview_batch, request_apply, job_status, preview_rollback)}

@@ -55,7 +55,7 @@
     {
       "name": "plan_local",
       "title": "Local plan",
-      "description": "Turn a short musical brief into a proposed list of steps using Vibelton's local rules. No cloud call. Nothing is sent to Live, and this server cannot apply it. The person can run the same brief in the Vibelton app.",
+      "description": "Turn a short musical brief into a proposed list of steps using Vibelton's local rules. No cloud call. Nothing is sent to Live, and the steps cannot be applied from here. The person can run the same brief in the Vibelton app.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -108,7 +108,7 @@
     {
       "name": "preview_batch",
       "title": "Preview changes",
-      "description": "Check 1 to 16 proposed changes against a fresh live_status snapshot and compare them with current values. Arrangement copies need the ID of a plan already made in Vibelton. This is a preview only: no tool on this server can apply it.",
+      "description": "Check 1 to 16 proposed changes against a fresh live_status snapshot and compare them with current values. Changes nothing. When can_apply is true, request_apply can ask the person to approve the batch. Only track pan and named controls on Ableton's own devices can be applied; blocked_by says what stops the rest. Arrangement copies need the ID of a plan already made in Vibelton and are preview only.",
       "inputSchema": {
         "type": "object",
         "$defs": {
@@ -232,9 +232,38 @@
       }
     },
     {
+      "name": "request_apply",
+      "title": "Request changes",
+      "description": "Ask the person to approve one previewed batch. Nothing changes in Live until they hold the approve button in the Vibelton app, and you cannot approve it for them. Then follow it with job_status. Repeating a call with the same idempotency_key returns the same request. A request expires after five minutes, or when Live changes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preview_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        "required": [
+          "preview_id",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "job_status",
       "title": "Job status",
-      "description": "Report what a Vibelton job asked for, what the bridge read back, and whether Live still shows it now. Only the result 'verified' means a reading of Live taken after the job matched. Use job IDs from live_status.",
+      "description": "Report where a request or Vibelton job has got to: waiting for approval, rejected, expired, queued, applied or failed, with what was asked for, what the bridge read back and whether Live still shows it. Only the result 'verified' means a reading of Live taken after the job matched. Takes a request_id from request_apply or a job ID from live_status.",
       "inputSchema": {
         "type": "object",
         "properties": {

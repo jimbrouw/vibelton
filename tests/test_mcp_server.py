@@ -1,4 +1,4 @@
-"""The MCP server must be read-only, keep names local and never call an unchecked change verified."""
+"""The MCP server must never change Live, keep names local and never call an unchecked change verified."""
 from __future__ import annotations
 
 import copy
@@ -16,7 +16,7 @@ from unittest.mock import patch
 from vibelton import composition, composition_service, mcp_server, mcp_tools, production, samples
 
 ROOT = Path(__file__).resolve().parents[1]
-SEVEN = ["live_status", "theory_card", "plan_local", "composition_compile", "preview_batch", "job_status", "preview_rollback"]
+TOOLS = ["live_status", "theory_card", "plan_local", "composition_compile", "preview_batch", "request_apply", "job_status", "preview_rollback"]
 SECRET = "ZZSECRET"
 META = "io.modelcontextprotocol/"
 MODERN = {"_meta": {META + "protocolVersion": "2026-07-28", META + "clientCapabilities": {}}}
@@ -113,16 +113,16 @@ class ToolCase(unittest.TestCase):
 
 
 class ToolListTest(unittest.TestCase):
-    def test_exactly_the_seven_approved_read_only_tools(self) -> None:
-        self.assertEqual(SEVEN, [t["name"] for t in mcp_tools.TOOLS])
-        self.assertEqual(SEVEN, list(mcp_tools.HANDLERS))
+    def test_exactly_the_approved_tools_and_only_one_can_ask_for_a_change(self) -> None:
+        self.assertEqual(TOOLS, [t["name"] for t in mcp_tools.TOOLS])
+        self.assertEqual(TOOLS, list(mcp_tools.HANDLERS))
         for tool in mcp_tools.TOOLS:
-            self.assertIs(True, tool["annotations"]["readOnlyHint"])
+            self.assertIs(tool["name"] != "request_apply", tool["annotations"]["readOnlyHint"])
             self.assertIs(False, tool["inputSchema"]["additionalProperties"])
 
     def test_inputs_match_the_approved_design(self) -> None:
         design = json.loads((ROOT / "docs" / "mcp-tools.example.json").read_text(encoding="utf-8"))["tools"]
-        self.assertEqual({t["name"]: t["inputSchema"] for t in design if t["name"] in SEVEN},
+        self.assertEqual({t["name"]: t["inputSchema"] for t in design if t["name"] in TOOLS},
                          {t["name"]: t["inputSchema"] for t in mcp_tools.TOOLS})
 
 
@@ -155,14 +155,14 @@ class LiveStatusTest(ToolCase):
 
 
 class PreviewBatchTest(ToolCase):
-    def test_compares_with_current_values_and_can_never_apply(self) -> None:
+    def test_compares_with_current_values_and_says_what_blocks_it(self) -> None:
         track = self.track()
         result = self.preview({"type": "set_tempo", "bpm": 126}, {"type": "set_track_mixer", "track_id": track, "pan": -.2},
                               {"type": "set_device_parameter", "track_id": track, "device_index": 0, "parameter_index": 0, "value": .75})
         self.assertTrue(result["all_changes_valid"], result)
         self.assertEqual([(124.0, 126), (0.0, -.2), (.5, .75)], [(c["now"], c["requested"]) for c in result["changes"]])
         self.assertIs(False, result["can_apply"])
-        self.assertEqual(["write_tools_not_enabled", "single_undo_unverified"], result["blocked_by"])
+        self.assertEqual(["change_type_not_enabled", "control_not_named", "single_undo_unavailable"], result["blocked_by"])
 
     def test_bad_targets_and_values_are_explained(self) -> None:
         track = self.track()
@@ -537,7 +537,7 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(before, files())
         self.assertEqual(["d", 2, *range(10, 17)], [r["id"] for r in replies])
         self.assertIn("2026-07-28", replies[0]["result"]["supportedVersions"])
-        self.assertEqual(SEVEN, [t["name"] for t in replies[1]["result"]["tools"]])
+        self.assertEqual(TOOLS, [t["name"] for t in replies[1]["result"]["tools"]])
         for reply in replies:
             self.assertEqual("complete", reply["result"]["resultType"])
             self.assertEqual("vibelton", reply["result"]["_meta"][META + "serverInfo"]["name"])
@@ -552,13 +552,13 @@ class ProtocolTest(unittest.TestCase):
             self.assertEqual([1, 2, 3, 4], [r["id"] for r in replies])
             self.assertEqual(given, replies[0]["result"]["protocolVersion"])
             self.assertEqual({}, replies[1]["result"])
-            self.assertEqual(7, len(replies[2]["result"]["tools"]))
+            self.assertEqual(len(TOOLS), len(replies[2]["result"]["tools"]))
             self.assertEqual("connected", replies[3]["result"]["structuredContent"]["live"])
 
     def test_errors(self) -> None:
         version = {"_meta": {META + "protocolVersion": "1900-01-01", META + "clientCapabilities": {}}}
         replies = self.talk("not json", "[]", self.request(1, "tools/list"), self.request(2, "tools/list", **version),
-                            self.request(3, "resources/list", **MODERN), self.request(4, "tools/call", **MODERN, name="request_apply", arguments={}),
+                            self.request(3, "resources/list", **MODERN), self.request(4, "tools/call", **MODERN, name="request_rollback", arguments={}),
                             "x" * 1_000_100, self.request(5, "tools/list", **MODERN))
         self.assertEqual([-32700, -32600, -32602, -32022, -32601, -32602, -32600, None], [r.get("error", {}).get("code") for r in replies])
 
@@ -567,17 +567,18 @@ class ProtocolTest(unittest.TestCase):
 import json, sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, %r)
-from vibelton import composition_service, mcp_tools, planner, production, queue, samples
+from vibelton import composition_service, mcp_requests, mcp_tools, planner, production, queue, samples
 mcp_tools.seal()
 for call in (lambda: queue.enqueue([]), lambda: queue.write_event('x', 'x'), lambda: production._write(None, 1),
              lambda: production._append_operation('x', 'x', {}), lambda: composition_service.write(None, 1), lambda: samples.write(None, 1),
-             lambda: planner.plan('x'), lambda: planner.openai_plan('x')):
+             lambda: planner.plan('x'), lambda: planner.openai_plan('x'),
+             lambda: mcp_requests.begin_hold({}), lambda: mcp_requests.approve({}), lambda: mcp_requests.reject({})):
     try:
         call(); print(json.dumps('allowed'))
     except RuntimeError as exc:
         print(json.dumps(str(exc)))
 """ % str(ROOT)
-        self.assertEqual(["The MCP server is read-only"] * 8, self.talk(code=code))
+        self.assertEqual(["The MCP server cannot change Live or approve a change"] * 11, self.talk(code=code))
 
     def test_does_not_load_the_app_server_or_its_env_file(self) -> None:
         code = "import json, sys; sys.dont_write_bytecode = True; sys.path.insert(0, %r); import vibelton.mcp_server; " \

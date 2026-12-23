@@ -1,7 +1,7 @@
-"""Read-only MCP server for Vibelton over stdio. Standard library only.
+"""MCP server for Vibelton over stdio. Standard library only.
 
-Start it with ``python3 scripts/vibelton_mcp.py``. It never opens a network port, loads ``.env.local``,
-queues a command or writes a file. It serves protocol 2026-07-28, which sends its version with each
+Start it with ``python3 scripts/vibelton_mcp.py``. It never opens a network port, loads ``.env.local`` or
+queues a command. Its only file write is a request for a person to approve in the Vibelton app. It serves protocol 2026-07-28, which sends its version with each
 request, and the earlier revisions that open with ``initialize``.
 """
 from __future__ import annotations
@@ -18,11 +18,12 @@ from . import mcp_tools
 MODERN = "2026-07-28"
 LEGACY = ("2025-11-25", "2025-06-18")
 META = "io.modelcontextprotocol/"
-SERVER_INFO = {"name": "vibelton", "title": "Vibelton (read-only)", "version": "0.1.0"}
+SERVER_INFO = {"name": "vibelton", "title": "Vibelton", "version": "0.2.0"}
 MAX_LINE = 1_000_000
 INSTRUCTIONS = (
-    "Read-only view of Vibelton and Ableton Live on this computer. Call live_status first. No tool here can change Live. "
-    "Previews cannot be applied from here, so tell the person to make changes in the Vibelton app. Only call a change "
+    "Vibelton and Ableton Live on this computer. Call live_status first. To change something, call preview_batch, then "
+    "request_apply, then tell the person to open Vibelton and hold the approve button. Only they can approve, and only track pan "
+    "and named controls on Ableton's own devices can be changed. For anything else, point them to the Vibelton app. Only call a change "
     "confirmed when job_status returns the result 'verified'. Mute, visible Live state and sound cannot be checked. "
     "Tool results go to the AI provider behind this client."
 )
