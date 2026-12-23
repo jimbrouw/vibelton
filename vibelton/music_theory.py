@@ -48,7 +48,10 @@ MINOR_DIATONIC_QUALITIES = ("minor", "diminished", "major", "minor", "minor", "m
 ROMAN_MAJOR = ("I", "ii", "iii", "IV", "V", "vi", "vii°")
 ROMAN_MINOR = ("i", "ii°", "III", "iv", "v", "VI", "VII")
 
-FLAT_KEYS = {5, 10, 3, 8, 1, 6, 11}
+LETTERS = "CDEFGAB"
+ACCIDENTALS = {-2: "bb", -1: "b", 0: "", 1: "#", 2: "##"}
+# Which steps of a seven-note scale each pentatonic keeps.
+PENTATONICS = {"minor pentatonic": ("minor", (0, 2, 3, 4, 6)), "major pentatonic": ("major", (0, 1, 2, 4, 5))}
 ORDER_OF_SHARPS = ("F", "C", "G", "D", "A", "E", "B")
 ORDER_OF_FLATS = ("B", "E", "A", "D", "G", "C", "F")
 
@@ -130,13 +133,6 @@ PROGRESSION_RECIPES = (
 )
 
 
-def normalize_note_name(note: str) -> str:
-    clean = note.strip().lower().replace("♯", "#").replace("♭", "b")
-    if clean not in NOTE_TO_PC:
-        raise ValueError(f"Unknown note name: {note}")
-    return NOTE_NAMES_SHARP[NOTE_TO_PC[clean]]
-
-
 def pitch_class(note: str) -> int:
     clean = note.strip().lower().replace("♯", "#").replace("♭", "b")
     if clean not in NOTE_TO_PC:
@@ -144,19 +140,42 @@ def pitch_class(note: str) -> int:
     return NOTE_TO_PC[clean]
 
 
-def note_name(pc: int, prefer_flats: bool = False) -> str:
-    names = NOTE_NAMES_FLAT if prefer_flats else NOTE_NAMES_SHARP
-    return names[pc % 12]
+def _spell(root: str, steps: tuple[int, ...], intervals: tuple[int, ...]) -> tuple[str, ...] | None:
+    """Name each note by its letter, counted from the root's letter. None if one needs three accidentals."""
+    first, root_pc, notes = LETTERS.index(root[0]), pitch_class(root), []
+    for step, interval in zip(steps, intervals):
+        letter = LETTERS[(first + step) % 7]
+        shift = (root_pc + interval - NOTE_TO_PC[letter.lower()] + 6) % 12 - 6
+        if shift not in ACCIDENTALS:
+            return None
+        notes.append(letter + ACCIDENTALS[shift])
+    return tuple(notes)
+
+
+def _names(note: str) -> tuple[str, ...]:
+    """The name as given first, then the usual sharp and flat names for the same pitch."""
+    pc = pitch_class(note)
+    clean = note.strip().replace("♯", "#").replace("♭", "b")
+    return (clean[0].upper() + clean[1:].lower(), NOTE_NAMES_SHARP[pc], NOTE_NAMES_FLAT[pc])
+
+
+def key_root(root: str, mode: str = "major") -> str:
+    """The root as given, unless that key would need double sharps or flats (G# major is written Ab major)."""
+    intervals = SCALE_INTERVALS["minor" if "minor" in mode.lower() else mode.lower().strip()]
+    for name in _names(root):
+        notes = _spell(name, tuple(range(7)), intervals)
+        if notes and all(len(note) <= 2 for note in notes):
+            return name
+    return _names(root)[1]
 
 
 def scale_notes(root: str, mode: str = "major") -> tuple[str, ...]:
     normalized_mode = mode.lower().strip()
-    intervals = SCALE_INTERVALS.get(normalized_mode)
-    if intervals is None:
+    if normalized_mode not in SCALE_INTERVALS:
         raise ValueError(f"Unsupported scale mode: {mode}")
-    root_pc = pitch_class(root)
-    prefer_flats = root_pc in FLAT_KEYS
-    return tuple(note_name(root_pc + interval, prefer_flats=prefer_flats) for interval in intervals)
+    parent, kept = PENTATONICS.get(normalized_mode, (normalized_mode, tuple(range(7))))
+    notes = _spell(key_root(root, parent), tuple(range(7)), SCALE_INTERVALS[parent])
+    return tuple(notes[step] for step in kept)
 
 
 def relative_key(root: str, mode: str = "major") -> str:
@@ -199,7 +218,7 @@ def format_chord(root: str, quality: str) -> str:
 def scale_brain(root: str, mode: str = "major") -> ScaleBrain:
     normalized_mode = "minor" if "minor" in mode.lower() else "major"
     return ScaleBrain(
-        root=normalize_note_name(root),
+        root=key_root(root, normalized_mode),
         mode=normalized_mode,
         notes=scale_notes(root, normalized_mode),
         relative_key=relative_key(root, normalized_mode),
@@ -239,9 +258,8 @@ def chord_tones(root: str, quality: str = "major") -> tuple[str, ...]:
     intervals = intervals_by_quality.get(quality.lower().strip())
     if intervals is None:
         raise ValueError(f"Unsupported chord quality: {quality}")
-    root_pc = pitch_class(root)
-    prefer_flats = root_pc in FLAT_KEYS
-    return tuple(note_name(root_pc + interval, prefer_flats=prefer_flats) for interval in intervals)
+    steps = (0, 2, 4, 6)[:len(intervals)]
+    return next(notes for name in _names(root) if (notes := _spell(name, steps, intervals)))
 
 
 def circle_of_fifths() -> dict[str, tuple[str, ...]]:
