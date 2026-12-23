@@ -9,17 +9,13 @@
 **State when written**
 
 - **Single undo failed in real Live.** One Undo reversed four separate jobs. See [CE-13](docs/step-1-counterexamples.md#ce-13--one-undo-reversed-several-separate-jobs).
-- A fix is committed in `27923cd` but **not installed**. The repo now differs from the installed script in `Vibelton.py` and `composition_bridge.py` only.
+- The fix (`27923cd`) was approved and installed on 23 December at 16:12 GMT. Backup: `~/.vibelton/bridge-backups/20261223T161201Z/Vibelton`. All four installed files match the repo, and no other script changed. Live loaded `2026-12-23-undo-step-1`.
+- The undo test is staged again with the fix, evidence in `output/step1/live7`. It waits for Jim's Cmd+Z.
 - All 597 Python tests pass in the working tree. A clean export and the JavaScript tests were not rerun for this change.
 - Branch `fix/popout-button`, committed locally, nothing pushed. 35 other working-tree entries are Jim's own.
 - Live had the disposable Set open, with unsaved test devices.
 
-**Next step: needs Jim's approval.** Install the two files, then repeat the undo test.
-
-1. Back up the installed Vibelton folder to a new dated folder in `~/.vibelton/bridge-backups` and verify it.
-2. Copy only the two files while Live is closed, then compare all four with the repo. Jim reopens Live on the disposable Set.
-3. Run `device_names`, `undo_arm` and `undo_watch` from `scripts/live_step1_probe.py`, in that order, with `--set`, the new `--session` and a new `--out` folder. Run the watcher in the background and ask Jim for one Cmd+Z.
-4. A pass means both edits of the last job return and all three earlier jobs survive. It covers pan and device parameters only.
+**Next step:** read the result in `output/step1/live7/evidence.jsonl`. A pass means both edits of the last job return and all three earlier jobs survive. It covers pan and device parameters only. If Live was closed first, stage it again with a new session ID and output folder.
 
 **If it passes:** stop and ask Jim separately before building any MCP write. **If it fails:** report it and restore the backup.
 
@@ -27,7 +23,7 @@
 
 - No MCP writes, Remote Script install, spending, installs outside the repo or feature removal without Jim's approval.
 - Write to Live only in the disposable copy. Jim chooses Don't Save when closing it.
-- Keep both script backups until Jim says delete. The local chat histories still hold the clipboard text and have not been approved for deletion. Never print or commit that text.
+- Keep all three script backups until Jim says delete. The local chat histories still hold the clipboard text and have not been approved for deletion. Never print or commit that text.
 - The [design](docs/phase-1-architecture.md), [setup guide](docs/mcp.md), [counterexamples](docs/step-1-counterexamples.md) and [Live record](docs/step-1-live.md) hold the detail.
 
 **Suggested skills**
@@ -65,18 +61,18 @@
 
 ## In progress
 
-- Nothing. The undo fix is waiting for approval to install.
+- Single-undo test with the installed fix.
 
 ## Blocked or awaiting a decision
 
-- **Jim:** approve installing the undo fix (two files, new backup, Live restart).
+- **Jim:** press Cmd+Z once for that test.
 - **Jim:** separate approval for MCP writes, after single undo passes. Not started.
 
 ## Handover notes
 
 - `fix/popout-button` holds 35 working-tree entries that predate this work. Commit by explicit path. `vibelton/server.py` imports untracked `taste` and `als_corpus`, so do not commit it alone.
 - Port 8765 belongs to another app. `.env.local` can hold an API key and overrides the environment, so chat may make a paid call even with an empty key set. Run a clean export to avoid it.
-- Keep both script backups in `~/.vibelton/bridge-backups` (`20261222T154734Z`, `20261222T161213Z`) until Jim says delete.
+- Keep all three script backups in `~/.vibelton/bridge-backups` (`20261222T154734Z`, `20261222T161213Z`, `20261223T161201Z`) until Jim says delete.
 - Noticed, not fixed: the dark minor progression i–VI–iv–V gives a minor v chord. CE-10 and CE-12 are open in the [counterexample log](docs/step-1-counterexamples.md).
 
 ## Decisions
