@@ -2,39 +2,42 @@
 
 ## Handoff
 
-**Written 23 December 2026, 16:40 GMT.** Every claim here was true then and may have moved on. Check the branch, pull request, Live's session and the installed script before acting.
+**Updated 23 December 2026 on Jim's Mac mini**, on local branch `feat/mcp-writes`, started from `67544e6`. Nothing from this branch has been pushed. Check the branch, pull request and tests before relying on this.
 
-**Goal:** a local copilot for Ableton Live that Codex or Claude Code can use through MCP. Order agreed with Jim: safety fixes, read-only MCP, then MCP writes. The first two are done.
+**Goal:** a local copilot for Ableton Live that Codex or Claude Code can use through MCP. Order agreed with Jim: safety fixes, read-only MCP, then MCP writes.
 
 **State when written**
 
-- **Single undo passed in real Live** at 16:15 with bridge `2026-12-23-undo-step-1`, for one job with a pan and a device parameter. Three earlier jobs survived. Before the fix, one Undo reversed all four. See [CE-13](docs/step-1-counterexamples.md#ce-13--one-undo-reversed-several-separate-jobs).
-- The fix is `27923cd`. All four installed files match the repo. Backup: `~/.vibelton/bridge-backups/20261223T161201Z/Vibelton`.
-- Tests with the fix: 597 Python in the working tree, 566 Python and 19 JavaScript in a clean export. All pass.
-- Branch `fix/popout-button` was pushed to `origin` with this commit, at Jim's request. The repo is public. [Pull request 4](https://github.com/jimbrouw/vibelton/pull/4) into `main` is open on this branch, so it now includes all of this work. Its description was not updated and it was not merged.
-- 35 other working-tree entries are Jim's own. They were not committed or pushed.
-- Live had the disposable Set open, with unsaved test devices. No Vibelton server or watcher was running, and no MCP client is registered.
+- Jim approved building and testing MCP writes in the repo for track pan and named controls on Ableton's own devices only, each batch approved in Vibelton by hold-to-confirm.
+- **Built and locally verified. Unproven in Live.** An assistant can file a request with `request_apply`. A card in Vibelton shows the real change, and a 1.5 second hold sends it once through the Production service.
+- The three open undo gaps in [CE-13](docs/step-1-counterexamples.md#ce-13--one-undo-reversed-several-separate-jobs) are closed in the repo, in bridge `2026-12-23-undo-step-2`. **That script is not installed anywhere.** The bridge tested in Live is `2026-12-23-undo-step-1`.
+- Until the new script is installed, every write is blocked with `single_undo_unavailable`, because the older one does not advertise `parameter_undo_v1`.
+- Tests: 608 Python and 31 JavaScript, all passing, up from 566 and 19 at the start of this branch. These include one run through the real MCP process, app server and Remote Script code against a fake Song. The card was also checked in headless Chrome. A fresh review's findings are in [CE-14](docs/step-1-counterexamples.md#ce-14--faults-a-fresh-review-found-in-the-mcp-write-path).
+- [Pull request 4](https://github.com/jimbrouw/vibelton/pull/4) from `fix/popout-button` into `main` was open, mergeable and unmerged at `67544e6`, with no automatic checks. Its description covers only the first four changes of its 50 commits.
 
-**Next step: stop and ask Jim.** The agreed gates are met: single undo passed and a real client connected cleanly. MCP writes still need his separate approval, and nothing has been built. Tempo and arrangement copies are in the write design but have no proven single undo.
+**Next step: ask Jim.** Two approvals are needed, and neither has been given:
 
-Proposed to Jim, not approved: pan and named controls on Ableton's own devices only, each batch approved in Vibelton with hold-to-confirm. Before release, close the three open undo items in CE-13 and test Undo with a hand edit beside a job. Installing the script stays a separate approval.
+1. Install the new Remote Script, and where: the MacBook with its disposable Set, or the Mac mini.
+2. Then run the Live test below.
 
-If Jim approves, start with failing tests in the repo. Send every write through the Production service, because the Remote Script does not check the Set's name. The [design](docs/phase-1-architecture.md) covers approval, expiry and read-back. If Jim has not answered, ask. Do not start.
+**Live test, when approved.** In the disposable copy only:
+
+- Request, short press, full hold, then check `verified` and one Undo, with an earlier job left intact.
+- Undo with one of Jim's own edits just before a Vibelton job, and again just after it.
+- A batch that changes nothing, then Undo.
+- An automated control and a macro-driven one. Setting an automated control may override its automation. The bridge does not report this.
 
 **Limits that still apply**
 
-- No MCP writes, Remote Script install, spending, installs outside the repo or feature removal without Jim's approval.
+- No Remote Script install, push, merge, spending, installs outside the repo, feature removal or wider scope without Jim's approval. `request_rollback`, tempo and arrangement copies are out of scope.
 - Write to Live only in the disposable copy. Jim chooses Don't Save when closing it.
-- Keep all three script backups until Jim says delete. The local chat histories still hold the clipboard text and have not been approved for deletion. Never print or commit that text.
+- On the MacBook, keep all three script backups until Jim says delete. The local chat histories there still hold the clipboard text and have not been approved for deletion. Never print or commit that text.
 - The [design](docs/phase-1-architecture.md), [setup guide](docs/mcp.md), [counterexamples](docs/step-1-counterexamples.md) and [Live record](docs/step-1-live.md) hold the detail.
 
-**Suggested skills**
+**Which machine**
 
-- `tdd` for the three open undo items in CE-13 and for any write tool.
-- `diagnosing-bugs` if one undo restores something unexpected.
-- `code-review` before asking Jim to approve any further Remote Script change.
-- `security-review` before any MCP write tool is offered, once Jim has approved building one.
-- `pr` if Jim wants pull request 4 described or split up.
+- Only on the MacBook: the installed script, its backups, the disposable Set, the `output/step1` evidence and Jim's 35 uncommitted files. The notes under Done and Handover describe that machine.
+- On the Mac mini: Ableton Live 12 Suite is in Applications. No Vibelton script was found in Jim's Music folder, but Live was not opened and its User Library location was not checked. There is no `.env.local`.
 
 ## Done
 
@@ -61,6 +64,7 @@ If Jim approves, start with failing tests in the repo. Send every write through 
 - MCP now names the controls of Ableton's own devices only (`5916bd5`). Rack, plug-in, Max for Live and unknown devices stay unnamed. The tests caught 8 of 8 deliberate leaks.
 - Passed in [real Live](docs/step-1-live.md#browser-chat-original-set-and-a-real-mcp-client): original-Set refusal, chat through the page, and a real Claude Code session using all seven tools.
 - Full suites before the last test-driver and document changes: 591 Python tests in the working tree, 560 in a clean export, 20 JavaScript. All pass.
+- Closed the three CE-13 undo gaps (`1a20fb5`, failing tests in `e8e4542`) and built MCP writes for pan and named controls with hold-to-confirm. Repo only, unproven in Live.
 
 ## In progress
 
@@ -68,7 +72,8 @@ If Jim approves, start with failing tests in the repo. Send every write through 
 
 ## Blocked or awaiting a decision
 
-- **Jim:** separate approval for MCP writes, and for which actions. Not started.
+- **Jim:** approval to install bridge `2026-12-23-undo-step-2`, and on which Mac to run the Live test.
+- **Jim:** approval to push `feat/mcp-writes` or open a pull request.
 
 ## Handover notes
 
@@ -79,7 +84,8 @@ If Jim approves, start with failing tests in the repo. Send every write through 
 
 ## Decisions
 
-- Jim chose hybrid MCP on 22 December. Keep deterministic local planning and optional API access. The read-only MCP server is built and tested with Claude Code, but not left registered with any client. No write tools exist.
+- Jim chose hybrid MCP on 22 December. Keep deterministic local planning and optional API access. The read-only MCP tools were tested with Claude Code in real Live, but the server is not left registered with any client. The one write tool, `request_apply`, has only run in tests.
+- Jim approved MCP writes for track pan and named controls on Ableton's own devices only, on 23 December. Each batch needs a hold in Vibelton.
 - Assistants may see control names of Ableton's own devices, never rack macro or plug-in names. Jim's decision, 23 December.
 - Distinguish a queued request, handler completion, verified readback and human listening. Existing evidence shows they can diverge.
 - A permanently unreadable parameter needs inspection. Never infer successful restoration from a queue acknowledgement or a mix/device undo notice.

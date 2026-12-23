@@ -238,7 +238,7 @@ class ApprovalTest(WriteCase):
         rack = {"type": "set_device_parameter", "target_track_id": "bass-id", "device_index": 1, "parameter_index": 0, "value": .1}
         for actions in ([{**mixer, "values": {"volume": 1.0}}], [{**mixer, "values": {"pan": .1, "volume": 1.0}}], [rack], [],
                         [{"type": "probe_arrangement_locators"}], [{**rack, "device_index": 9}], [{**mixer, "values": {"pan": 7}}],
-                        [{**mixer, "values": {"pan": .1}}, {**mixer, "values": {"pan": .2}}], [{**mixer, "values": {"pan": .1}}] * 17, "nonsense", [None]):
+                        [{**mixer, "values": {"pan": .1}}, {**mixer, "values": {"pan": .2}}], [{**mixer, "values": {"pan": .1}}] * 17, [None]):
             production._write(path, {**record, "actions": actions})
             card = self.card(request_id)
             self.assertIs(False, card["can_approve"], actions)
@@ -321,7 +321,7 @@ class ApprovalTest(WriteCase):
         for number, (status, extra, undo, words) in enumerate((
                 ("Applied", {"undo_grouped": False, "no_change": True}, "nothing_changed", "already had these values"),
                 ("Applied", {"undo_grouped": False}, "not_grouped", "more than this batch"),
-                ("Partial failure", {"undo_grouped": False, "undo_step_open": True, "error": "x did not close the undo step"}, "not_grouped", "partly"),
+                ("Partial failure", {"undo_grouped": False, "undo_step_open": True, "error": "x", "completed_actions": 1}, "not_grouped", "partly"),
                 ("Failed", {"error": "Production mixer readback did not match", "before": [], "after": []}, None, "did not apply"))):
             with self.subTest(status=status, extra=extra):
                 for folder in ("snapshots",):
@@ -332,6 +332,58 @@ class ApprovalTest(WriteCase):
                 self.answer(self.approve(request_id)["job_id"], status, **extra)
                 self.assertEqual(undo, self.call("job_status", job_id=request_id)["undo"])
                 self.assertIn(words, self.card(request_id)["message"])
+
+    def test_a_damaged_file_never_hides_or_blocks_another_request(self) -> None:
+        good = self.request(key="good")
+        folder = production.ROOT / "mcp-requests"
+        record = production._read(folder / "requests" / (good + ".json"))
+        deep = "[" * 200_000
+        for number, change in enumerate(({"set_path": 7}, {"expires_at": float("inf")}, {"expires_at": None}, {"created_at": "x"}, {"session_id": None}, {"actions": "nonsense"},
+                                         {"actions": [{"type": "set_track_mixer", "target_track_id": "bass-id", "values": {"pan": 10 ** 400}}]}, "", deep)):
+            bad = str(mcp_requests.uuid.UUID(int=number + 1))
+            path = folder / "requests" / (bad + ".json")
+            path.write_text(change if isinstance(change, str) else json.dumps({**record, "id": bad, **change}), encoding="utf-8")
+            with self.subTest(number=number):
+                self.assertIs(True, self.card(good)["can_approve"])
+                self.request(self.pan(.5), key="new-%d" % number)
+                self.call("job_status", job_id=bad)
+                with self.assertRaises(ValueError):
+                    mcp_requests.begin_hold({"request_id": bad, "digest": "x"})
+            path.unlink()
+            mcp_requests.reject({"request_id": str(mcp_requests.uuid.uuid5(mcp_requests.KEYS, "new-%d" % number))})
+
+    def test_an_unreadable_decision_counts_as_decided(self) -> None:
+        good, spent = self.request(key="good"), self.request(self.pan(.5), key="spent")
+        payload = self.hold(spent)
+        path = production.ROOT / "mcp-requests" / "decisions" / (spent + ".json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for text in ("", "[]", '{"state": "approved"}', '{"state": "odd", "decided_at": 1}', '{"state": "rejected", "decided_at": "x"}'):
+            with self.subTest(text=text):
+                path.write_text(text, encoding="utf-8")
+                self.assertIs(True, self.card(good)["can_approve"])
+                self.assertEqual("unknown", self.call("job_status", job_id=spent)["result"])
+                with self.assertRaisesRegex(ValueError, "already"):
+                    mcp_requests.begin_hold({k: payload[k] for k in ("request_id", "digest")})
+
+    def test_undo_advice_is_withdrawn_once_live_changes(self) -> None:
+        request_id = self.request()
+        self.answer(self.approve(request_id)["job_id"])
+        self.assertIn("One Undo", self.card(request_id)["message"])
+        self.state["production"]["revision"] = "undone"
+        self.assertNotIn("One Undo", self.card(request_id)["message"])
+        self.assertIn("changed since", self.card(request_id)["message"])
+        self.assertEqual("live_changed_since", self.call("job_status", job_id=request_id)["undo"])
+
+    def test_a_complete_batch_whose_undo_step_stuck_is_not_called_partly_applied(self) -> None:
+        request_id = self.request()
+        self.answer(self.approve(request_id)["job_id"], "Partial failure", undo_grouped=False, undo_step_open=True, error="did not close the undo step")
+        self.assertIn("All the changes were made", self.card(request_id)["message"])
+        self.assertEqual((2, 2), tuple(self.call("job_status", job_id=request_id)[k] for k in ("changes_completed", "changes_requested")))
+
+    def test_a_small_change_is_never_shown_as_no_change(self) -> None:
+        card = self.card(self.request(self.pan(.004), self.control(.5000004)))
+        self.assertIn("from 0 to 0.004", card["changes"][0])
+        self.assertIn("from 0.5 to 0.5000004", card["changes"][1])
 
     def test_an_unanswered_job_is_not_called_applied(self) -> None:
         request_id = self.request()

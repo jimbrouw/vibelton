@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start the read-only Vibelton MCP server from any folder. See docs/mcp.md."""
+"""Start the Vibelton MCP server from any folder. See docs/mcp.md."""
 import sys
 from pathlib import Path
 

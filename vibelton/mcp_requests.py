@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import secrets
 import time
@@ -80,19 +81,37 @@ def _create(path: Path, value: dict[str, Any]) -> bool:
 
 
 def _read(folder: str, request_id: str) -> dict[str, Any] | None:
-    value = production._read(_path(folder, request_id))
-    return value if isinstance(value, dict) else None
+    """The file's contents, {} when it is damaged, or None when there is none."""
+    try:
+        value = production._read(_path(folder, request_id))
+    except (OSError, RecursionError, json.JSONDecodeError, UnicodeDecodeError):
+        return {}
+    return value if value is None or isinstance(value, dict) else {}
+
+
+def _time(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and abs(value) < 1e12 and math.isfinite(value)
 
 
 def _load(request_id: str) -> dict[str, Any]:
-    record = _read("requests", request_id)
-    if record is None or record.get("schema_version") != SCHEMA or record.get("id") != str(uuid.UUID(request_id)):
+    """A stored request with every field of the right type. Its changes are checked in ``describe``."""
+    record = _read("requests", request_id) or {}
+    if (record.get("schema_version") != SCHEMA or record.get("id") != str(uuid.UUID(request_id)) or not isinstance(record.get("actions"), list)
+            or not all(isinstance(record.get(k), str) for k in ("preview_id", "session_id", "source_revision", "set_path"))
+            or not all(_time(record.get(k)) for k in ("created_at", "expires_at"))):
         raise ValueError("That request does not exist")
     return record
 
 
 def _decision(request_id: str) -> dict[str, Any] | None:
-    return _read("decisions", request_id)
+    """What was decided, or None. A damaged decision still counts as one: the request may have been sent."""
+    found = _read("decisions", request_id)
+    if found is None:
+        return None
+    if (found.get("state") not in ("uncertain", "approved", "rejected", "not_sent") or not _time(found.get("decided_at"))
+            or (found["state"] == "approved" and not isinstance(found.get("job_id"), str))):
+        return {"state": "uncertain", "decided_at": _now()}
+    return found
 
 
 def _all() -> list[dict[str, Any]]:
@@ -102,7 +121,7 @@ def _all() -> list[dict[str, Any]]:
             found.append(_load(path.stem))
         except (ValueError, OSError):
             continue
-    return sorted((r for r in found if isinstance(r.get("created_at"), (int, float))), key=lambda r: r["created_at"])
+    return sorted(found, key=lambda r: r["created_at"])
 
 
 # --- checks -------------------------------------------------------------------------------------------
@@ -110,6 +129,14 @@ def _all() -> list[dict[str, Any]]:
 def _pan(value: float) -> str:
     percent = round(value * 100)
     return "centre" if not percent else "%d%% %s" % (abs(percent), "left" if percent < 0 else "right")
+
+
+def _change(show: Any, now: float, wanted: float) -> str:
+    """Old and new value. Shown in full when rounding would make a real change look like none."""
+    before, after = show(now), show(wanted)
+    if before == after and now != wanted:
+        before, after = ("%.9g" % value for value in (now, wanted))
+    return "from %s to %s" % (before, after)
 
 
 def _name(value: Any) -> str:
@@ -135,15 +162,15 @@ def describe(actions: Any, live: dict[str, Any]) -> list[str]:
             if set(action["values"]) != {"pan"}:
                 raise ValueError("Pan is the only mixer value that can be requested")
             target = (track["id"],)
-            lines.append("Pan %s from %s to %s" % (where, _pan(track["mixer"]["pan"]), _pan(action["values"]["pan"])))
+            lines.append("Pan %s %s" % (where, _change(_pan, track["mixer"]["pan"], action["values"]["pan"])))
         else:
             device, index = action["device_index"], action["parameter_index"]
             param = next((p for p in track["devices"][device].get("parameters") or [] if p.get("index") == index), None)
             if param is None or not is_ableton_device(track, device) or not str(param.get("name") or "").strip():
                 raise ValueError("Only named controls on Ableton's own devices can be requested")
             target = (track["id"], device, index)
-            lines.append("Set %s from %g to %g (range %g to %g) on device %d %s, %s" % (
-                " ".join(str(param["name"]).split())[:60], param["value"], action["value"], param["min"], param["max"], device + 1,
+            lines.append("Set %s %s (range %g to %g) on device %d %s, %s" % (
+                " ".join(str(param["name"]).split())[:60], _change("{:g}".format, param["value"], action["value"]), param["min"], param["max"], device + 1,
                 _name(track["devices"][device].get("name")), where))
         if target in seen:
             raise ValueError("A request cannot change the same control twice")
@@ -153,7 +180,7 @@ def describe(actions: Any, live: dict[str, Any]) -> list[str]:
 
 def _review(record: dict[str, Any]) -> tuple[list[str], str]:
     """The lines a person sees and a digest of exactly that. Raises unless the request could be applied right now."""
-    if not isinstance(record.get("expires_at"), (int, float)) or _now() > record["expires_at"]:
+    if _now() > record["expires_at"]:
         raise ValueError("This request has expired. Ask the assistant to send it again")
     state, live = production._ready_state()
     if (record.get("session_id"), record.get("source_revision"), record.get("set_path")) != (
@@ -164,7 +191,7 @@ def _review(record: dict[str, Any]) -> tuple[list[str], str]:
         raise ValueError("The Vibelton script in Live cannot give this batch a single Undo")
     try:
         lines = describe(record.get("actions"), live)
-    except (KeyError, TypeError, IndexError, AttributeError):
+    except (KeyError, TypeError, IndexError, AttributeError, OverflowError, RecursionError):
         raise ValueError("Vibelton cannot read this request") from None
     shown = [record["id"], record["session_id"], record["source_revision"], record["set_path"], record["actions"], lines]
     return lines, hashlib.sha256(json.dumps(shown, allow_nan=False, sort_keys=True).encode()).hexdigest()
@@ -181,7 +208,10 @@ class TooManyWaiting(ValueError):
 
 
 def find(key: str) -> dict[str, Any] | None:
-    return _read("requests", str(uuid.uuid5(KEYS, key)))
+    try:
+        return _load(str(uuid.uuid5(KEYS, key)))
+    except ValueError:
+        return None
 
 
 def submit(key: str, preview_id: str, session_id: str, revision: str, set_path: str, actions: list[dict[str, Any]]) -> dict[str, Any]:
@@ -195,7 +225,7 @@ def submit(key: str, preview_id: str, session_id: str, revision: str, set_path: 
             "schema_version": SCHEMA, "id": request_id, "preview_id": preview_id, "created_at": now, "expires_at": now + REQUEST_SECONDS,
             "session_id": session_id, "source_revision": revision, "set_path": set_path, "actions": actions})
         existing = find(key)
-    if existing["preview_id"] != preview_id:
+    if existing is None or existing["preview_id"] != preview_id:
         raise Conflict("That key was used for a different preview")
     return existing
 
@@ -227,10 +257,16 @@ def _outcome(decision: dict[str, Any]) -> str:
     if job["status"] == "Applied":
         if execution.get("no_change"):
             return "Live already had these values, so nothing changed. Undo would reverse something else."
-        return "Applied and read back from Live. " + (
-            "One Undo in Live reverses this batch." if execution.get("undo_grouped") is True else "Undo in Live may reverse more than this batch.")
+        live = queue.current_state()
+        revision = (live.get("production") or {}).get("revision")
+        if float(live.get("updated_at") or 0) > float(execution.get("finished_at") or 0) and revision != execution.get("post_revision"):
+            return "Applied and read back from Live. Live has changed since, so check before you use Undo."
+        return "Applied and read back from Live. " + ("One Undo in Live reverses this batch, if you have done nothing else since."
+                                                      if execution.get("undo_grouped") is True else "Undo in Live may reverse more than this batch.")
     if job["status"] == "Queued":
         return "Approved. Waiting for Live to confirm."
+    if execution.get("undo_step_open") and execution.get("completed_actions") == len(production.get_plan(job["plan_id"])["actions"]):
+        return "All the changes were made, but Undo in Live may reverse more than this batch. Save the working copy and restart Live."
     lead = {"Partial failure": "This was only partly applied. Check Live.", "Interrupted": "Live restarted first. Check Live."}.get(
         job["status"], "Live did not apply this.")
     return "%s %s" % (lead, errors.explain(job.get("error") or execution.get("error"))["title"] + ".")
@@ -251,7 +287,7 @@ def overview() -> dict[str, Any]:
             except (ValueError, KeyError, TypeError):
                 card.update(state="unknown", message=UNCERTAIN)
         else:
-            if not isinstance(record.get("expires_at"), (int, float)) or _now() > record["expires_at"]:
+            if _now() > record["expires_at"]:
                 continue
             card.update(state="waiting_for_approval", expires_in_seconds=round(record["expires_at"] - _now()))
             try:

@@ -133,6 +133,37 @@ test("names are shown as text, and nothing shows when nothing waits", async () =
   assert.equal(page.root.hidden, true);
 });
 
+test("only one button can be held at a time", async () => {
+  const page = await screen([REQUEST, { ...REQUEST, id: "r2", digest: "d2" }]);
+  const second = all(page.root).filter((n) => /mcp-hold/.test(n.className || ""))[1];
+  await page.fire("pointerdown");
+  second.handlers.pointerdown({ button: 0 });
+  await settle();
+  assert.equal(page.posts.length, 1);
+});
+
+test("the page cancels a hold when its window loses focus or is hidden", async () => {
+  const root = element("section");
+  const heard = { window: {}, document: {} };
+  const timers = new Set();
+  const doc = { createElement: element, querySelector: () => root, addEventListener: (name, run) => { heard.document[name] = run; } };
+  const win = {
+    addEventListener: (name, run) => { heard.window[name] = run; }, setInterval() {},
+    setTimeout: (run) => { timers.add(run); return run; }, clearTimeout: (run) => timers.delete(run),
+    fetch: async (url, options) => ({ ok: true, json: async () => (options ? { hold_id: "h1", hold_seconds: 1.5 } : { requests: [REQUEST] }) }),
+  };
+  new Function("document", "window", source)(doc, win);
+  await settle();
+  const button = all(root).find((n) => /mcp-hold/.test(n.className || ""));
+  for (const cancel of [() => heard.window.blur(), () => heard.document.visibilitychange()]) {
+    button.handlers.pointerdown({ button: 0 });
+    await settle();
+    assert.equal(timers.size, 1);
+    cancel();
+    assert.equal(timers.size, 0);
+  }
+});
+
 test("reject sends only the request", async () => {
   const page = await screen([REQUEST]);
   await page.find((n) => n.textContent === "Reject").handlers.click();

@@ -108,6 +108,22 @@ Bridge `2026-12-23-undo-step-2`. The tests came first: nine of the undo tests fa
 - Limit: while a step is stuck, recorded rollback is refused too. Undo in Live still works, but may reverse more than the job.
 - Limit: nobody has seen real Live refuse to open or close a step. These cases rest on fakes.
 - **Not tested:** Undo with an edit made by hand next to a Vibelton job. That needs real Live.
+- Limit: if `begin_undo_step` opens a step and then raises, nothing closes it. Live has not been seen to do this, and closing a step that never opened might itself fail.
+
+## CE-14 · Faults a fresh review found in the MCP write path
+
+**Fixed in the repo. Not tried in real Live.** A reviewer who had not written the code found no way for a request to reach Live without a full hold, out of scope or twice. These faults were real, and each has a test that failed first:
+
+| Fault | Now |
+| --- | --- |
+| One damaged request or decision file hid every approval card, or stopped the assistant filing anything new | Damaged requests are skipped. A damaged decision counts as already decided, because the batch may have been sent. |
+| A batch that was fully applied, but whose undo step would not close, was called “only partly applied” | The card says all the changes were made and that Undo may reverse more. `job_status` still says `partial` and gives both counts. |
+| A job stopped before its first real change was `Partial failure` if an earlier value was already in place | The job is `Failed`, because nothing changed. |
+| The card still offered one Undo after Live had changed | The advice is withdrawn when the exported Set changes. An edit the bridge does not export, such as mute, is not noticed. |
+| A very small change could read “from centre to centre” | Values are shown in full when rounding would hide the change. |
+
+- Tests: [`tests/test_mcp_writes.py`](../tests/test_mcp_writes.py), [`tests/mcp_approvals.test.cjs`](../tests/mcp_approvals.test.cjs) and [`tests/test_mcp_end_to_end.py`](../tests/test_mcp_end_to_end.py). They catch 28 of 28 deliberate faults.
+- Accepted: a stale request can be approved again if the edit that made it stale is undone within five minutes. The values are then the ones shown.
 
 ## Reproduction and totals
 

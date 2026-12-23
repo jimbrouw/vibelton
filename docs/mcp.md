@@ -1,6 +1,8 @@
 # Connect Codex or Claude Code to Vibelton
 
-Vibelton includes a small read-only MCP server. Your coding assistant can use it to check Live, look up theory, draft plans and preview changes. **It cannot change your Set.** There are no apply or rollback tools.
+Vibelton includes a small MCP server. Your coding assistant can use it to check Live, look up theory, draft plans and preview changes. It can also ask to change track pan and the named controls of Ableton's own devices. **Nothing changes until you hold the approve button in Vibelton.**
+
+> **Asking for changes is built and tested in the repo only. It has not been tried in real Live.** It also needs a newer Remote Script than the one installed so far. Until that is installed, every preview says `single_undo_unavailable` and nothing can be requested.
 
 ## Connect
 
@@ -11,7 +13,7 @@ claude mcp add vibelton -- python3 "/path/to/vibelton/scripts/vibelton_mcp.py"
 codex mcp add vibelton -- python3 "/path/to/vibelton/scripts/vibelton_mcp.py"
 ```
 
-Your assistant starts and stops the server. Keep Live open with the Vibelton control surface on. The Vibelton app does not need to be running.
+Your assistant starts and stops the server. Keep Live open with the Vibelton control surface on. The Vibelton app only needs to be running when you approve a change.
 
 ## Tools
 
@@ -22,8 +24,25 @@ Your assistant starts and stops the server. Keep Live open with the Vibelton con
 | `plan_local` | Drafts steps from a short brief using Vibelton's local rules. |
 | `composition_compile` | Calculates timing and locks for a saved Composition Lab revision. |
 | `preview_batch` | Checks up to 16 proposed changes against current values. |
-| `job_status` | Compares what a job asked for with what Live shows now. |
+| `request_apply` | Asks you to approve one previewed batch. Changes nothing itself. |
+| `job_status` | Shows where a request has got to, or compares what a job asked for with what Live shows now. |
 | `preview_rollback` | Shows what undoing a Production job would restore, remove or skip. |
+
+## Approving a change
+
+1. Your assistant previews a batch of up to 16 changes and sends a request.
+2. The Vibelton page shows a card with the Set, each track and control, and the old and new values. Those names stay on your computer.
+3. Hold the button for a second and a half to apply it. Letting go early sends nothing. Reject dismisses it.
+4. Vibelton checks everything again, sends the batch once, and the card says what Live reported back.
+
+- Only track pan and named controls on Ableton's own devices can be requested. One change outside that blocks the whole batch.
+- The Set must be a named working copy.
+- A request ends after five minutes. It cannot be approved while Live differs from the preview in any way, even by one edit of your own. If you undo that edit within the five minutes, it can be approved again.
+- Vibelton sends each approved request once. If it cannot tell whether it was queued, it says so and never retries.
+- The bridge gives each batch its own Undo step. There is no rollback tool for the assistant.
+- The card is on the main Vibelton page, not on the Arranger device inside Live.
+
+The MCP server cannot approve its own requests. An assistant that can also run commands on your computer could get around this page, so do not give it more access than it needs.
 
 ## What your assistant's provider can see
 
@@ -44,8 +63,11 @@ This covers the Vibelton tools only. Your assistant may have its own access to f
 | `verified` | The latest reading shows every requested value, clip and marker. |
 | `differs_from_live_now` | The job was applied, but Live now shows something else. It may have been edited or undone. |
 | `applied_but_not_verified_now` | The bridge reported success, but this could not be checked now. |
+| `waiting_for_approval`, `stale` | Nothing was sent. `stale` means Live has changed since the preview. |
+| `rejected`, `expired`, `not_sent` | The request is over and nothing was sent. |
 | `partial`, `failed`, `interrupted`, `queued`, `unknown` | The job is unfinished, or its outcome is not a clean success. |
 
+- `undo` says what one Undo in Live should do: `one_undo` reverses the batch, `nothing_changed` means the values were already there, `not_grouped` means Undo may reverse more, `live_changed_since` means something else changed after the job, and `not_checked` means there is no newer reading yet. Vibelton cannot see every kind of edit, such as a mute.
 - `not_checked_because` says why a check was not possible. Straight after a job it is usually `no_reading_since_job`, so ask again in a second or two.
 - Some markers are planned but never created, because Live could not read them back. These are counted as `deferred`.
 - Jobs from an earlier Live session cannot be checked, because track IDs change when Live restarts.
@@ -58,4 +80,6 @@ This covers the Vibelton tools only. Your assistant may have its own access to f
 - Control names can reveal which Ableton device is on a track. In that session Claude recognised Operator, Wavetable and Drift, although device names are never sent.
 - Only the first 16 controls of a device are listed, and the result does not say when there are more.
 - The list of Ableton's own devices was taken from Live 12.3.2. A device added in a later version stays unnamed until it is added to the list.
-- One native Undo for a whole job is proven in Live for pan and a device parameter only. Tempo and arrangement copies are not grouped or tested, so `preview_batch` still reports `single_undo_unverified`.
+- The request, approval and apply path has run against a stand-in for Live only.
+- One native Undo for a whole job passed in Live for pan and a device parameter with an earlier script. The current script has changed since and is not installed. Undo next to an edit made by hand has never been tested.
+- A control that is automated or driven by a macro has not been tried. Setting an automated control may override its automation.

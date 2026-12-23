@@ -362,6 +362,14 @@ class ProductionBridgeTests(unittest.TestCase):
         self.assertEqual('Failed', self.result(job)['status'])
         self.assertIs(False, self.result(job)['undo_grouped'])
 
+    def test_a_value_already_in_place_is_not_a_partial_change(self) -> None:
+        self.undo_song(begin_error=True)
+        job = self.two_pans(0.0, .25)    # the first is already there, and the step for the second cannot open
+        with self.assertRaisesRegex(RuntimeError, 'could not open'):
+            self.bridge._production_apply(job)
+        self.assertEqual([0.0, 0.0], [t.mixer_device.panning.value for t in self.song.tracks])
+        self.assertEqual('Failed', self.result(job)['status'])
+
     def test_a_job_that_was_not_grouped_says_so(self) -> None:
         self.assertFalse(self.bridge._production_undo_ready())    # a host without undo steps
         unsupported = self.action(self.bridge._production_state()['revision'], .25)

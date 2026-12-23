@@ -1,6 +1,6 @@
 # Architecture decision for Jim · 22 December 2026
 
-**Recommendation — add an optional local MCP adapter, keep the deterministic app as the default, and retain direct API planning as an explicit option.** Start with inspection and proposals. The [audit](phase-0-audit.md) found failures in applying and recovering changes that rule out exposing the raw queue. **Jim chose this option (B, hybrid MCP) on 22 December.** The seven read-only tools were [built on 23 December](mcp.md). `request_apply` and `request_rollback` do not exist yet.
+**Recommendation — add an optional local MCP adapter, keep the deterministic app as the default, and retain direct API planning as an explicit option.** Start with inspection and proposals. The [audit](phase-0-audit.md) found failures in applying and recovering changes that rule out exposing the raw queue. **Jim chose this option (B, hybrid MCP) on 22 December.** The seven read-only tools were [built on 23 December](mcp.md). `request_apply` was built in the repo the same day for pan and named controls on Ableton's own devices, and is unproven in Live. `request_rollback` does not exist.
 
 ## What changes for a producer
 

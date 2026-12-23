@@ -137,7 +137,7 @@ Tests cover planning, theory, local APIs, samples, analysis, Composition Lab, Pr
 
 ## Codex and Claude Code
 
-An optional [read-only MCP server](docs/mcp.md) lets either assistant check Live, preview changes and read job results. It has no tools that change Live.
+An optional [MCP server](docs/mcp.md) lets either assistant check Live, preview changes and read job results. It can ask to change track pan and named controls on Ableton's own devices, and you approve each batch in Vibelton by holding a button. Asking for changes has not been tried in real Live.
 
 ## Known Limits
 

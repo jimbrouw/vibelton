@@ -478,13 +478,15 @@ BRIDGE_STATUS = {"Queued": "queued", "Applied": "applied", "Verified": "applied"
                  "Interrupted": "interrupted"}
 
 
-def _undo(execution: dict[str, Any]) -> str | None:
-    """What one Undo in Live would do for a finished pan or device-control job."""
+def _undo(execution: dict[str, Any], unchanged: bool | None) -> str | None:
+    """What one Undo in Live would do now for a finished pan or device-control job."""
     if "undo_grouped" not in execution or execution.get("status") not in ("Applied", "Partial failure"):
         return None
     if execution.get("no_change"):
         return "nothing_changed"
-    return "one_undo" if execution["undo_grouped"] is True else "not_grouped"
+    if execution["undo_grouped"] is not True:
+        return "not_grouped"
+    return {True: "one_undo", False: "live_changed_since", None: "not_checked"}[unchanged]
 
 
 def job_status(job_id: str) -> dict[str, Any]:
@@ -522,10 +524,13 @@ def _job_status(job_id: str) -> dict[str, Any]:
         evidence = {**EMPTY_VERDICT, "problem": "job_record_unreadable"}
     status, matches = BRIDGE_STATUS.get(job.get("status"), "unknown"), evidence["matches_live_now"]
     result = {"applied": {True: "verified", False: "differs_from_live_now", None: "applied_but_not_verified_now"}[matches]}.get(status, status)
+    unchanged = live["revision"] == execution["post_revision"] if comparable and execution.get("post_revision") else None
     out = {"job_id": job_id, "kind": kind, "is_rollback": bool(job.get("rollback_of")), "result": result, "bridge_status": status,
-           "bridge_has_answered": bool(execution), "undo": _undo(execution), "unresolved_write": any(execution.get(k) for k in ("attempt", "restore_errors", "unverified_fields")),
-           "set_unchanged_since_job": live["revision"] == execution["post_revision"] if comparable and execution.get("post_revision") else None,
+           "bridge_has_answered": bool(execution), "undo": _undo(execution, unchanged), "unresolved_write": any(execution.get(k) for k in ("attempt", "restore_errors", "unverified_fields")),
+           "set_unchanged_since_job": unchanged,
            "reading_age_seconds": round(max(0.0, time.time() - reading), 1) if reading is not None else None, **evidence}
+    if kind == "production" and "undo_grouped" in execution:
+        out.update(changes_completed=execution.get("completed_actions"), changes_requested=len(production.get_plan(job["plan_id"])["actions"]))
     if live is None:
         out["not_checked_because"] = "live_unavailable"
     elif not same_session:

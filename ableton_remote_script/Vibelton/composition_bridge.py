@@ -1607,7 +1607,6 @@ class CompositionBridge:
                 parameter_batch = True
                 result.update(before=before, after=after)
                 self._production_write_parameters(kind, payload, index, result, persist, open_undo_step)
-                mutated = True
                 result['action_index'] = index
                 result['completed_actions'] += 1
                 persist()
@@ -1625,7 +1624,8 @@ class CompositionBridge:
             self._log('production_applied', 'Production actions applied and read back', {'job_id': job_id})
         except Exception as exc:
             close_undo_step()
-            partial = mutated or result.get('before') or result.get('unverified_fields')
+            # A value that was already in place is recorded too, and is not a change.
+            partial = mutated or result.get('before') != result.get('after') or result.get('unverified_fields')
             result.update(status='Partial failure' if partial else 'Failed', error=str(exc), finished_at=time.time())
             if parameter_batch:
                 try:
