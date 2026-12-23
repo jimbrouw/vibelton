@@ -528,30 +528,34 @@ def device_names():
                parameters=len(shown[name]["parameters"]))
 
 
-EARLIER, PANNED, SYNTH = "4-Audio", "2-MIDI", "MCP Operator"
+# Three earlier edits, not one: if a single Undo merges separate jobs all three go, if Undo was pressed twice two survive.
+EARLIER, PANNED, SYNTH = {"1-MIDI": 0.25, "3-Audio": 0.375, "4-Audio": 0.5}, "2-MIDI", "MCP Operator"
 
 
 def undo_values(state):
     synth = track(state, SYNTH)
-    return {"earlier_pan": round(track(state, EARLIER)["mixer"]["pan"], 4), "batch_pan": round(track(state, PANNED)["mixer"]["pan"], 4),
+    return {**{"earlier_" + name: round(track(state, name)["mixer"]["pan"], 4) for name in EARLIER}, "batch_pan": round(track(state, PANNED)["mixer"]["pan"], 4),
             "batch_algorithm": next(p["value"] for p in synth["devices"][0]["parameters"] if p["name"] == "Algorithm")}
 
 
 def undo_arm():
-    """One unrelated edit, then one job with two edits. After this, nothing may write to Live before the Undo."""
+    """Three unrelated jobs, then one job with two edits. After this, nothing may write to Live before the Undo."""
     state = steady(live())
     mix = lambda s, name, pan: {"type": "set_track_mixer", "target_track_id": track(s, name)["id"], "values": {"pan": pan}}
     make = lambda actions: execute(production.create_plan({"intent": "single undo test", "snapshot_name": "single undo test", "actions": actions}))
     start = undo_values(state)
-    _job, _state = run_job(make([mix(state, EARLIER, 0.5)]), "the unrelated earlier edit")
-    before = steady(live())
+    expect("the Set starts from centred pans", not any(start.values()), start=start)
+    before = state
+    for name, pan in EARLIER.items():
+        run_job(make([mix(before, name, pan)]), "an unrelated earlier edit on %s" % name)
+        before = steady(live())
     algorithm = next(p for p in track(before, SYNTH)["devices"][0]["parameters"] if p["name"] == "Algorithm")
     _job, _state = run_job(make([mix(before, PANNED, -0.25), {"type": "set_device_parameter", "target_track_id": track(before, SYNTH)["id"],
                                  "device_index": 0, "parameter_index": algorithm["index"], "value": 5.0}]), "two edits in one job")
     after = steady(live())
     log("armed", start=start, before_batch=undo_values(before), after_batch=undo_values(after))
-    expect("the batch changed both targets and left the earlier edit", undo_values(after) == {"earlier_pan": 0.5, "batch_pan": -0.25, "batch_algorithm": 5.0}
-           and undo_values(before) == {**start, "earlier_pan": 0.5})
+    expect("the batch changed both targets and left the earlier edits", undo_values(after) == {**undo_values(before), "batch_pan": -0.25, "batch_algorithm": 5.0}
+           and undo_values(before) == {**start, **{"earlier_" + name: pan for name, pan in EARLIER.items()}})
     (Path(ARGS.out) / "undo.json").write_text(json.dumps({"start": start, "before": before, "after": after}))
 
 
@@ -565,12 +569,19 @@ def undo_watch():
         if time.time() > deadline:
             raise Mismatch("No Undo seen")
         time.sleep(0.3)
-    state = steady(live(), seconds=6.0)
+    seen, quiet = undo_values(live()), time.time()
+    log("seen", values=seen)
+    while time.time() - quiet < 6:    # every state on the way, so a second press is visible
+        time.sleep(0.1)
+        if undo_values(live()) != seen:
+            seen, quiet = undo_values(live()), time.time()
+            log("seen", values=seen)
+    state = steady(live())
     now, before, after = (undo_values(s) for s in (state, saved["before"], armed))
     log("undo", before_batch=before, after_batch=after, after_undo=now, restored=[k for k in now if now[k] != after[k]],
         not_restored=[k for k in now if k.startswith("batch") and now[k] != before[k]])
     expect("no command was sent while waiting", queue.COMMANDS_FILE.stat().st_size == size)
-    expect("one Undo restored the whole Set to just before the batch, keeping the earlier edit", shape(state) == shape(saved["before"]))
+    expect("one Undo restored the whole Set to just before the batch, keeping the earlier edits", shape(state) == shape(saved["before"]))
 
 
 STAGES = {f.__name__: f for f in (insertion, collision, duplicate, occupied, device, parameters, snapped, role_tracks, arrangement, lab, outcomes, chat, unsaved, original, device_names, undo_arm, undo_watch)}

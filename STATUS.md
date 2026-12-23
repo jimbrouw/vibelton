@@ -75,7 +75,7 @@
 
 ## In progress
 
-- **Single undo, no result yet.** It was staged on the morning of 23 December, and Live was closed at 12:19 before anyone pressed Undo. The bridge has no undo grouping, so it may fail. See the handoff above for the steps.
+- **Single undo, first attempt did not pass.** On 23 December at 15:54 an Undo in the disposable Set restored both edits of the test job, but also reversed an earlier, separate job that should have survived. Everything else in the Set was unchanged. Either one Undo covers several jobs, or Undo was pressed twice within about a second. The first watcher kept only the final state, so it could not tell. Restaged at once with three earlier jobs and a log of every state, in `output/step1/live6`: all three gone means merged jobs, two left means a double press. Waiting for Cmd+Z.
 
 ## Blocked or awaiting a decision
 
