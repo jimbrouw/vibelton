@@ -1,5 +1,52 @@
 # Vibelton status · 23 December 2026
 
+## Handoff
+
+**Written 23 December 2026, 15:47 GMT.** Every claim here was true then and may have moved on. Check the branch, Live's session and the installed script before acting.
+
+**Goal:** a local copilot for Ableton Live that Codex or Claude Code can use through MCP. Order agreed with Jim: safety fixes, read-only MCP, then MCP writes. The first two are done. Single undo is the last proof needed before asking about writes.
+
+**State when written**
+
+- Branch `fix/popout-button`, all work committed locally, nothing pushed, no pull request opened. 35 other working-tree entries are Jim's own.
+- All four installed Remote Script files match the repo.
+- Live was open on the disposable `Step1 Outcomes vibelton-working-copy.als`, session `3d1d791b-cc53-4d49-8ff2-edb431d9e4af`, started 15:46. The saved file is blank, so the test devices and edits from the morning are gone. Nothing has been sent to this session.
+- No Vibelton server or watcher was running, and no MCP client is registered.
+
+**Next step: the single-undo test.** Jim approved it in the disposable copy only.
+
+1. Check that Live still has that Set and read its current session ID from `~/.vibelton/state.json`. Live pauses its heartbeat for several seconds after opening a Set.
+2. Run these stages in order, with the same new output folder. Each stage runs once per folder.
+
+   ```sh
+   SET="$PWD/output/step1/Step1 Outcomes vibelton-working-copy Project/Step1 Outcomes vibelton-working-copy.als"
+   python3 scripts/live_step1_probe.py --set "$SET" --session <id> --out output/step1/live5 device_names
+   python3 scripts/live_step1_probe.py --set "$SET" --session <id> --out output/step1/live5 undo_arm
+   python3 scripts/live_step1_probe.py --set "$SET" --session <id> --out output/step1/live5 undo_watch
+   ```
+
+3. Run `undo_watch` in the background, then ask Jim to click Live's main window, press Cmd+Z once and leave Live alone for 15 seconds. The morning's session had no permission to send keys to Live. The watcher gives up after about 1 hour 55 minutes, or if Live is closed. `undo.json` in the output folder allows a later comparison if nothing else changed.
+4. Report exactly what one undo restored and what it did not. A pass covers only the action types tested, which are pan and a device parameter.
+5. Add the evidence rows to `docs/step-1-live-evidence.jsonl`, then update the Live record and this file.
+
+**If it passes:** stop and ask Jim separately before building any MCP write.
+
+**If it fails:** the likely fix is grouping each job with `begin_undo_step` and `end_undo_step`. Both names are in Live's program file, but neither has been tried. Write the change and failing tests in the repo only. Show Jim the diff and get fresh approval before a backup and install, because the earlier install approvals are used up.
+
+**Limits that still apply**
+
+- No MCP writes, Remote Script install, spending, installs outside the repo or feature removal without Jim's approval.
+- Write to Live only in the disposable copy. Jim chooses Don't Save when closing it.
+- Keep both script backups until Jim says delete. The local chat histories still hold the clipboard text and have not been approved for deletion. Never print or commit that text.
+- The [design](docs/phase-1-architecture.md), [setup guide](docs/mcp.md), [counterexamples](docs/step-1-counterexamples.md) and [Live record](docs/step-1-live.md) hold the detail.
+
+**Suggested skills**
+
+- `tdd` if the undo grouping has to be written.
+- `diagnosing-bugs` if one undo restores something unexpected.
+- `code-review` before asking Jim to approve a Remote Script change.
+- `security-review` before any MCP write tool is offered, once Jim has approved building one.
+
 ## Done
 
 - Audited local branch `fix/popout-button` at `f172a0d` and the existing working changes separately. Preserved the earlier audit, project status and unfinished Taste work.
@@ -28,13 +75,12 @@
 
 ## In progress
 
-- **Single undo.** Was staged in the disposable Set: one earlier edit (`4-Audio` pan 0.5, about 25R), then one job with two edits (`2-MIDI` pan -0.25, about 12L, Operator Algorithm 0 to 5). A watcher records what one Undo changes. Jim has to press Cmd+Z, because this session cannot send keys to Live. The bridge has no undo grouping, so this may fail. Live was closed at 12:19 on 23 December before anyone pressed Undo, so the test has **no result** and must be staged again (`undo_arm`, then `undo_watch`, in `scripts/live_step1_probe.py` with a new session ID and output folder; the test devices must be loaded first with `device_names`).
+- **Single undo, no result yet.** It was staged on the morning of 23 December, and Live was closed at 12:19 before anyone pressed Undo. The bridge has no undo grouping, so it may fail. See the handoff above for the steps.
 
 ## Blocked or awaiting a decision
 
-- **Jim:** say when you are at the computer, so the test can be staged again and you can press Cmd+Z once.
-- If single undo fails, the fix needs a Remote Script change, a new backup and Jim's approval to install it.
-- MCP writes need Jim's separate approval after single undo passes. Not started.
+- **Jim:** press Cmd+Z once when the test is staged.
+- **Jim:** separate approval for MCP writes, after single undo passes. Not started.
 
 ## Handover notes
 
