@@ -234,7 +234,7 @@
     {
       "name": "job_status",
       "title": "Job status",
-      "description": "Report what a Vibelton job asked for, what the bridge read back, and whether Live still shows it now. Only the result 'verified' means a fresh reading of Live matched. Use job IDs from live_status.",
+      "description": "Report what a Vibelton job asked for, what the bridge read back, and whether Live still shows it now. Only the result 'verified' means a reading of Live taken after the job matched. Use job IDs from live_status.",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -99,6 +99,7 @@ class ToolCase(unittest.TestCase):
         plan = production.create_plan({"intent": SECRET, "snapshot_name": SECRET, "actions": actions})
         job = production.execute({"plan_id": plan["id"], "working_copy_confirmed": True})
         if execution:
+            execution = {"finished_at": time.time() - 1, **execution}
             production._write(self.home / "queue" / "production-executions" / (job["id"] + ".json"), execution)
         return job["id"]
 
@@ -252,13 +253,60 @@ class JobStatusTest(ToolCase):
         self.state["production"]["tracks"][0]["mixer"]["sends"] = [.4, .2]
         self.assertEqual("verified", self.call("job_status", job_id=job_id)["result"])
 
+    def test_a_reading_from_before_the_job_finished_proves_nothing(self) -> None:
+        for finished in ({"finished_at": time.time() + 5}, {"finished_at": None}):
+            for live in (.25, 0.0):
+                status = self.call("job_status", job_id=self.pan_job(live=live, **finished))
+                self.assertEqual(("applied_but_not_verified_now", None, "no_reading_since_job"),
+                                 (status["result"], status["matches_live_now"], status["not_checked_because"]))
+
+    CUES = [{"time": 16.0, "name": SECRET + " drop"}, {"time": 32.0, "name": SECRET + " outro"}]
+
+    def with_actions(self, actions, execution) -> str:
+        job_id = self.pan_job()
+        path = production.ROOT / "plans" / (production._read(production.ROOT / "jobs" / (job_id + ".json"))["plan_id"] + ".json")
+        production._write(path, {**production._read(path), "actions": actions})
+        production._write(self.home / "queue" / "production-executions" / (job_id + ".json"),
+                          {"status": "Applied", "finished_at": time.time() - 1, **execution})
+        return job_id
+
+    def test_a_missing_marker_is_a_difference(self) -> None:
+        copies = [{"source_track_id": "bass-id", "source_start_beat": 0.0, "source_fingerprint": FINGERPRINT, "destination_beat": 0.0}]
+        action = {"type": "apply_arrangement_copies", "copies": copies, "locators": self.CUES, "locators_deferred": False}
+        job_id = self.with_actions([action], {"created_copies": copies, "created_locators": self.CUES})
+        self.state["production"]["locators"] = list(reversed(self.CUES))
+        status = self.call("job_status", job_id=job_id)
+        self.assertEqual(("verified", {"requested": 2, "in_live_now": 2, "deferred": 0}), (status["result"], status["markers"]))
+        self.state["production"]["locators"] = [self.CUES[0], {**self.CUES[1], "name": SECRET + " renamed"}]
+        status = self.call("job_status", job_id=job_id)
+        self.assertEqual(("differs_from_live_now", 1), (status["result"], status["markers"]["in_live_now"]))
+
+    def test_deferred_markers_are_reported(self) -> None:
+        copies = [{"source_track_id": "bass-id", "source_start_beat": 0.0, "source_fingerprint": FINGERPRINT, "destination_beat": 0.0}]
+        job_id = self.with_actions([{"type": "apply_arrangement_copies", "copies": copies, "locators": [], "locators_deferred": True,
+                                     "locator_definitions": self.CUES}], {"created_copies": copies})
+        self.assertEqual({"requested": 0, "in_live_now": 0, "deferred": 2}, self.call("job_status", job_id=job_id)["markers"])
+
+    def test_rollback_must_have_removed_its_markers(self) -> None:
+        job_id = self.with_actions([{"type": "rollback_arrangement_copies", "copies": [], "locators": self.CUES}], {"deleted_copies": 0})
+        self.state["production"]["locators"] = [self.CUES[1]]
+        status = self.call("job_status", job_id=job_id)
+        self.assertEqual(("differs_from_live_now", {"requested_removals": 2, "still_in_live_now": 1}), (status["result"], status["markers"]))
+        self.state["production"]["locators"] = []
+        self.assertEqual("verified", self.call("job_status", job_id=job_id)["result"])
+
+    def test_nothing_to_compare_is_never_verified(self) -> None:
+        for kind in ("apply_arrangement_copies", "rollback_arrangement_copies", "rollback_session_to_arrangement_copies"):
+            job_id = self.with_actions([{"type": kind, "copies": []}], {})
+            self.assertEqual("applied_but_not_verified_now", self.call("job_status", job_id=job_id)["result"], kind)
+
     def copies_job(self) -> str:
         job_id = self.pan_job()
         plan_path = production.ROOT / "plans" / (production._read(production.ROOT / "jobs" / (job_id + ".json"))["plan_id"] + ".json")
         copies = [{"source_track_id": "bass-id", "source_start_beat": 0.0, "source_fingerprint": FINGERPRINT, "destination_beat": b} for b in (16.0, 32.0)]
         production._write(plan_path, {**production._read(plan_path), "actions": [{"type": "apply_arrangement_copies", "copies": copies}]})
         production._write(self.home / "queue" / "production-executions" / (job_id + ".json"),
-                          {"status": "Applied", "created_copies": copies, "arrangement_verified": True})
+                          {"status": "Applied", "finished_at": time.time() - 1, "created_copies": copies, "arrangement_verified": True})
         self.state["production"]["tracks"][0]["arrangement_clips"] += [
             {"name": SECRET, "start_beat": b, "end_beat": b + 16, "fingerprint": FINGERPRINT} for b in (16.0, 32.0)]
         return job_id
@@ -277,7 +325,7 @@ class JobStatusTest(ToolCase):
             "id": job_id, "revision": 1, "application_key": "1:full", "status": "Queued", "session_id": "session", "markers_verified": True,
             "markers": [{"section": SECRET}], "compiled": {"sections": [{"name": SECRET}]}})
         composition_service.write(self.home / "queue" / "composition-executions" / (job_id + ".json"), {
-            "status": "Applied", "readback_verified": True, "clips": [{"name": SECRET + " clip", "start_beat": 0.0, "end_beat": 16.0, "metre": [4, 4]}]})
+            "status": "Applied", "finished_at": time.time() - 1, "readback_verified": True, "clips": [{"name": SECRET + " clip", "start_beat": 0.0, "end_beat": 16.0, "metre": [4, 4]}]})
         status = self.call("job_status", job_id=job_id)
         self.assertEqual(("composition", "applied_but_not_verified_now", 1), (status["kind"], status["result"], status["clips"]["in_live_now"]))
         self.state["production"]["tracks"][0]["arrangement_clips"] = []
@@ -295,6 +343,20 @@ class RollbackPreviewTest(ToolCase):
         result = self.call("preview_rollback", job_id=self.pan_job())
         self.assertEqual((True, False, 1), (result["available"], result["can_roll_back"], result["would_change"]))
         self.assertEqual([{"track_id": self.track(), "field": "pan", "live_now": .25, "restore_to": 0.0}], result["would_restore"])
+
+    def test_deleting_tracks_or_scenes_is_spelled_out(self) -> None:
+        for kind, created, noun in (("rollback_split_drum_track", {"created_tracks": [{"name": SECRET}] * 3}, "tracks"),
+                                    ("rollback_session_scene_map", {"created_scenes": [{"name": SECRET}] * 3}, "scenes"),
+                                    ("rollback_song_sketch_template", {"created_track_ids": ["a", "b", "c"]}, "tracks")):
+            job_id = self.pan_job(**created)
+            job = production._read(production.ROOT / "jobs" / (job_id + ".json"))
+            path = production.ROOT / "snapshots" / (job["snapshot_id"] + ".json")
+            production._write(path, {**production._read(path), "inverse_actions": [{"type": kind}]})
+            dry = {"total": 1, "removable_count": 1, "would_remove": [], "skipped": []}
+            with patch.object(production, "rollback", lambda payload: dry):
+                result = self.call("preview_rollback", job_id=job_id)
+            self.assertEqual({"kind": noun, "count": 3}, result["would_delete"])
+            self.assertNotIn("would_restore", result)
 
     def test_refuses_after_another_edit_or_in_another_set(self) -> None:
         job_id = self.pan_job()

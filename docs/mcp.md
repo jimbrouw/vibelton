@@ -35,15 +35,17 @@ This covers the Vibelton tools only. Your assistant may have its own access to f
 
 ## How far to trust a result
 
-`job_status` reads Live again each time you ask.
+`job_status` compares the job with the bridge's latest reading of Live, which normally updates about once a second. It only counts a reading taken after the job finished, and it reports how old that reading is.
 
 | Result | Meaning |
 | --- | --- |
-| `verified` | Live shows the requested values or clips now. |
+| `verified` | The latest reading shows every requested value, clip and marker. |
 | `differs_from_live_now` | The job was applied, but Live now shows something else. It may have been edited or undone. |
 | `applied_but_not_verified_now` | The bridge reported success, but this could not be checked now. |
 | `partial`, `failed`, `interrupted`, `queued`, `unknown` | The job is unfinished, or its outcome is not a clean success. |
 
+- `not_checked_because` says why a check was not possible. Straight after a job it is usually `no_reading_since_job`, so ask again in a second or two.
+- Some markers are planned but never created, because Live could not read them back. These are counted as `deferred`.
 - Jobs from an earlier Live session cannot be checked, because track IDs change when Live restarts.
 - Composition Lab jobs are never `verified`. The server checks clip position and length, not the notes in them.
 - The server cannot check mute, metre markers, sound or anything only visible in Live.

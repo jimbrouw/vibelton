@@ -6,7 +6,8 @@ Rules every tool follows:
   functions for the whole server process.
 * A client may forward results to its AI provider, so results hold only opaque IDs, numbers and fixed
   words. Never a track, clip, section or Set name, a path, a note or a raw error message.
-* A result says "verified" only after reading Live again now and finding the requested values.
+* A result says "verified" only when the bridge's latest reading of Live was taken after the job finished
+  and shows everything the job asked for.
 """
 from __future__ import annotations
 
@@ -365,6 +366,11 @@ def _present(copies: list[dict[str, Any]], live: dict[str, Any]) -> int:
                    for c in tracks.get(copy.get("source_track_id") or copy.get("track_id"), [])) for copy in copies)
 
 
+def _cues_present(cues: list[dict[str, Any]], live: dict[str, Any]) -> int:
+    seen = live.get("locators") or []
+    return sum(any(_same(s.get("time"), cue["time"]) and s.get("name") == cue["name"] for s in seen) for cue in cues)
+
+
 def _production_evidence(job: dict[str, Any], live: dict[str, Any] | None) -> dict[str, Any]:
     plan = production.get_plan(job["plan_id"])
     execution = job.get("execution") or {}
@@ -374,18 +380,23 @@ def _production_evidence(job: dict[str, Any], live: dict[str, Any] | None) -> di
         verdicts = [c["matches_live_now"] for c in changes]
         return {"changes": changes, "live_now_checked": live is not None,
                 "matches_live_now": None if None in verdicts or not verdicts else all(verdicts)}
-    if len(plan["actions"]) == 1 and kinds <= {"apply_arrangement_copies", "apply_session_to_arrangement_copies"}:
+    if len(plan["actions"]) != 1:
+        return dict(EMPTY_VERDICT)
+    action = plan["actions"][0]
+    copies, cues = action.get("copies") or [], action.get("locators") or []
+    if kinds <= {"apply_arrangement_copies", "apply_session_to_arrangement_copies"}:
         placed = execution.get("created_copies") or []
-        planned = len(plan["actions"][0]["copies"])
-        now = _present(placed, live) if live else None
-        return {"clips": {"requested": planned, "read_back": len(placed), "unchanged_in_live_now": now},
-                "live_now_checked": live is not None, "matches_live_now": None if live is None else now == planned}
-    if len(plan["actions"]) == 1 and kinds <= {"rollback_arrangement_copies", "rollback_session_to_arrangement_copies"}:
-        targets = plan["actions"][0]["copies"]
-        left = _present(targets, live) if live else None
-        return {"clips": {"requested_removals": len(targets), "read_back_removals": int(execution.get("deleted_copies") or 0),
-                          "still_in_live_now": left},
-                "live_now_checked": live is not None, "matches_live_now": None if live is None else left == 0}
+        clips_now, cues_now = (_present(placed, live), _cues_present(cues, live)) if live else (None, None)
+        deferred = len(action.get("locator_definitions") or []) if action.get("locators_deferred") else 0
+        return {"clips": {"requested": len(copies), "read_back": len(placed), "unchanged_in_live_now": clips_now},
+                "markers": {"requested": len(cues), "in_live_now": cues_now, "deferred": deferred}, "live_now_checked": live is not None,
+                "matches_live_now": (clips_now, cues_now) == (len(copies), len(cues)) if live and (copies or cues) else None}
+    if kinds <= {"rollback_arrangement_copies", "rollback_session_to_arrangement_copies"}:
+        clips_left, cues_left = (_present(copies, live), _cues_present(cues, live)) if live else (None, None)
+        return {"clips": {"requested_removals": len(copies), "read_back_removals": int(execution.get("deleted_copies") or 0),
+                          "still_in_live_now": clips_left},
+                "markers": {"requested_removals": len(cues), "still_in_live_now": cues_left}, "live_now_checked": live is not None,
+                "matches_live_now": clips_left + cues_left == 0 if live and (copies or cues) else None}
     return dict(EMPTY_VERDICT)
 
 
@@ -415,7 +426,11 @@ def job_status(job_id: str) -> dict[str, Any]:
     live = current[1] if current else None
     # Track identities last only for one Live session, so an older job cannot be compared with what is open now.
     same_session = live is not None and job.get("session_id") == live["session_id"]
-    comparable = live if same_session else None
+    execution = job.get("execution") or {}
+    # The bridge exports its state about once a second, so the latest reading can be older than the job.
+    finished, reading = _number(execution.get("finished_at")), current[0]["updated_at"] if current else None
+    read_since = finished is not None and reading is not None and reading > finished
+    comparable = live if same_session and read_since else None
     try:
         evidence = {"production": _production_evidence, "composition": _composition_evidence}[kind](job, comparable) \
             if kind in ("production", "composition") else dict(EMPTY_VERDICT)
@@ -423,14 +438,16 @@ def job_status(job_id: str) -> dict[str, Any]:
         evidence = {**EMPTY_VERDICT, "problem": "job_record_unreadable"}
     status, matches = BRIDGE_STATUS.get(job.get("status"), "unknown"), evidence["matches_live_now"]
     result = {"applied": {True: "verified", False: "differs_from_live_now", None: "applied_but_not_verified_now"}[matches]}.get(status, status)
-    execution = job.get("execution") or {}
     out = {"job_id": job_id, "kind": kind, "is_rollback": bool(job.get("rollback_of")), "result": result, "bridge_status": status,
            "bridge_has_answered": bool(execution), "unresolved_write": any(execution.get(k) for k in ("attempt", "restore_errors", "unverified_fields")),
-           "set_unchanged_since_job": live["revision"] == execution["post_revision"] if same_session and execution.get("post_revision") else None, **evidence}
+           "set_unchanged_since_job": live["revision"] == execution["post_revision"] if comparable and execution.get("post_revision") else None,
+           "reading_age_seconds": round(max(0.0, time.time() - reading), 1) if reading is not None else None, **evidence}
     if live is None:
         out["not_checked_because"] = "live_unavailable"
     elif not same_session:
         out["not_checked_because"] = "different_live_session"
+    elif execution and not read_since:
+        out["not_checked_because"] = "no_reading_since_job"
     failure = job.get("error") or execution.get("error")
     if failure:
         found = errors.explain(failure)
@@ -458,8 +475,14 @@ def preview_rollback(job_id: str) -> dict[str, Any]:
                                   for r in dry["would_remove"][:MAX_LISTED]]
         result["list_truncated"] = len(dry["would_remove"]) > MAX_LISTED
         return result
+    # Undoing these jobs deletes whole tracks or scenes, so say so instead of giving a bare count.
+    for key, noun in (("created_tracks", "tracks"), ("created_track_ids", "tracks"), ("created_scenes", "scenes")):
+        if (job.get("execution") or {}).get(key):
+            return {**result, "would_delete": {"kind": noun, "count": len(job["execution"][key])}}
     evidence = _production_evidence(job, live)
-    if "changes" in evidence:
+    if "changes" not in evidence:
+        result["not_itemised"] = dry["removable_count"] > 0
+    else:
         # Only writes the bridge recorded can be reversed. An unrecorded one is left out, as the real rollback does.
         result["would_restore"] = [{**{k: c[k] for k in ("track_id", "device_index", "parameter_index", "field") if k in c},
                                     "live_now": c["live_now"], "restore_to": c["before"]} for c in evidence["changes"] if c["before"] is not None]
